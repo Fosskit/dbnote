@@ -1,0 +1,164 @@
+<script setup lang="ts">
+import { computed, reactive, ref } from "vue";
+import { ChevronDown, ChevronRight } from "lucide-vue-next";
+import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
+import AppIcon from "@/components/ui/AppIcon.vue";
+import type { ConnectionConfig, SavedQuery } from "@/lib/api";
+
+const props = defineProps<{
+  queries: SavedQuery[];
+  connections: ConnectionConfig[];
+  activeQueryId?: string | null;
+}>();
+
+const emit = defineEmits<{
+  (e: "open-query", query: SavedQuery): void;
+  (e: "new-query"): void;
+  (e: "delete-query", id: string): void;
+}>();
+
+const search = ref("");
+const expandedGroups = reactive<Record<string, boolean>>({});
+const ctxMenu = reactive<{
+  open: boolean;
+  x: number;
+  y: number;
+  query: SavedQuery | null;
+  items: ContextMenuItem[];
+}>({ open: false, x: 0, y: 0, query: null, items: [] });
+
+function openGroupMenu(ev: MouseEvent) {
+  ctxMenu.query = null;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  ctxMenu.items = [{ id: "new-query", label: "New Query", icon: "plus" }];
+  ctxMenu.open = true;
+}
+
+function openQueryMenu(ev: MouseEvent, q: SavedQuery) {
+  ctxMenu.query = q;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  ctxMenu.items = [
+    { id: "open", label: "Open Query", icon: "query" },
+    { id: "copy-sql", label: "Copy SQL", icon: "edit" },
+    { id: "div", label: "", divider: true },
+    { id: "delete", label: "Delete Query", icon: "trash", danger: true },
+  ];
+  ctxMenu.open = true;
+}
+
+async function onSelectContext(id: string) {
+  if (id === "new-query") {
+    emit("new-query");
+    return;
+  }
+  const q = ctxMenu.query;
+  if (!q) return;
+  if (id === "open") emit("open-query", q);
+  else if (id === "copy-sql") await navigator.clipboard?.writeText(q.sql).catch(() => undefined);
+  else if (id === "delete") emit("delete-query", q.id);
+}
+
+const filteredQueries = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  if (!q) return props.queries;
+  return props.queries.filter(
+    (item) => item.title.toLowerCase().includes(q) || item.sql.toLowerCase().includes(q),
+  );
+});
+
+const groupedQueries = computed(() => {
+  const groups = new Map<string, { key: string; label: string; isConnection: boolean; items: SavedQuery[] }>();
+  for (const q of filteredQueries.value) {
+    const conn = q.connectionId ? props.connections.find((c) => c.id === q.connectionId) : null;
+    const key = conn ? conn.id : "__general__";
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        label: conn ? conn.name : "General",
+        isConnection: !!conn,
+        items: [],
+      });
+    }
+    groups.get(key)!.items.push(q);
+  }
+  return Array.from(groups.values());
+});
+</script>
+
+<template>
+  <aside class="w-full h-full flex flex-col dbn-panel text-xs overflow-hidden">
+    <div class="p-2 border-b dbn-border flex-shrink-0">
+      <div class="relative">
+        <AppIcon name="search" size-class="w-3.5 h-3.5 dbn-muted absolute left-2 top-1.5" />
+        <input
+          v-model="search"
+          class="w-full rounded border dbn-input pl-7 pr-2 py-1 text-xs"
+          placeholder="Search queries..."
+        />
+      </div>
+    </div>
+
+    <!-- Tree View Grouped by Connection -->
+    <div class="flex-1 overflow-y-auto p-1.5 space-y-1">
+      <div v-for="grp in groupedQueries" :key="grp.key" class="space-y-0.5">
+        <div
+          class="flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
+          @click="expandedGroups[grp.key] = !(expandedGroups[grp.key] ?? true)"
+          @contextmenu.prevent="openGroupMenu($event)"
+        >
+          <span class="flex items-center gap-1.5 font-medium truncate">
+            <ChevronDown v-if="expandedGroups[grp.key] ?? true" class="w-3.5 h-3.5 dbn-muted" />
+            <ChevronRight v-else class="w-3.5 h-3.5 dbn-muted" />
+            <AppIcon
+              :name="grp.isConnection ? 'server' : 'folder'"
+              size-class="w-3.5 h-3.5 flex-shrink-0"
+              :class="grp.isConnection ? 'text-sky-400' : 'text-amber-400'"
+            />
+            <span class="truncate">{{ grp.label }}</span>
+          </span>
+          <span class="text-[10px] dbn-muted px-1">{{ grp.items.length }}</span>
+        </div>
+
+        <div v-if="expandedGroups[grp.key] ?? true" class="pl-4 space-y-0.5">
+          <div
+            v-for="q in grp.items"
+            :key="q.id"
+            role="button"
+            class="group flex items-center justify-between gap-1.5 px-2 py-1 rounded border border-transparent cursor-pointer"
+            :class="activeQueryId === q.id ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
+            @click="emit('open-query', q)"
+            @contextmenu.prevent="openQueryMenu($event, q)"
+          >
+            <span class="flex items-center gap-1.5 min-w-0">
+              <AppIcon name="query" size-class="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
+              <span class="truncate">{{ q.title }}</span>
+            </span>
+            <button
+              type="button"
+              class="opacity-0 group-hover:opacity-100 dbn-muted hover:text-rose-400 p-0.5"
+              title="Delete query"
+              @click.stop="emit('delete-query', q.id)"
+            >
+              <AppIcon name="trash" size-class="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="filteredQueries.length === 0" class="dbn-muted p-3 text-center">
+        Click <strong>+</strong> to create a query.
+      </div>
+    </div>
+
+    <AppContextMenu
+      :open="ctxMenu.open"
+      :x="ctxMenu.x"
+      :y="ctxMenu.y"
+      :items="ctxMenu.items"
+      @close="ctxMenu.open = false"
+      @select="onSelectContext"
+    />
+  </aside>
+</template>

@@ -1,0 +1,85 @@
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { EditorView } from "@codemirror/view";
+import { tags as t } from "@lezer/highlight";
+import type { ThemeMode } from "@/composables/useTheme";
+
+export function createSqlEditorTheme(mode: ThemeMode) {
+  const isDark = mode === "dark";
+
+  const baseTheme = EditorView.theme(
+    {
+      "&": {
+        backgroundColor: "var(--dbn-input)",
+        color: "var(--dbn-text)",
+        fontSize: "12px",
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+        minHeight: "inherit",
+        height: "100%",
+      },
+      ".cm-scroller": {
+        minHeight: "inherit",
+        overflow: "auto",
+      },
+      ".cm-content": {
+        caretColor: "var(--dbn-accent)",
+        padding: "8px 0",
+        minHeight: "inherit",
+        cursor: "text",
+      },
+      ".cm-cursor, .cm-dropCursor": {
+        borderLeftColor: "var(--dbn-accent)",
+      },
+      "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
+        backgroundColor: "var(--dbn-accent-soft)",
+      },
+      ".cm-activeLine": {
+        backgroundColor: isDark ? "rgb(255 255 255 / 0.03)" : "rgb(0 0 0 / 0.03)",
+      },
+      ".cm-gutters": {
+        backgroundColor: "var(--dbn-panel)",
+        color: "var(--dbn-muted)",
+        borderRight: "1px solid var(--dbn-border)",
+      },
+      ".cm-activeLineGutter": {
+        backgroundColor: "var(--dbn-elevated)",
+        color: "var(--dbn-text)",
+      },
+      ".cm-tooltip": {
+        backgroundColor: "var(--dbn-elevated)",
+        color: "var(--dbn-text)",
+        border: "1px solid var(--dbn-border)",
+        borderRadius: "6px",
+        boxShadow: "0 10px 25px rgb(0 0 0 / 0.35)",
+      },
+      ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
+        backgroundColor: "var(--dbn-accent-soft)",
+        color: "var(--dbn-text)",
+      },
+      ".cm-completionLabel": {
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+        fontSize: "12px",
+      },
+      ".cm-completionDetail": {
+        color: "var(--dbn-muted)",
+        fontSize: "11px",
+        marginLeft: "8px",
+      },
+      ".cm-diagnostic-error": {
+        borderLeft: "3px solid #f43f5e",
+      },
+    },
+    { dark: isDark },
+  );
+
+  const highlightStyle = HighlightStyle.define([
+    { tag: [t.keyword, t.operatorKeyword], color: isDark ? "#818cf8" : "#4f46e5", fontWeight: "600" },
+    { tag: [t.function(t.variableName), t.standard(t.name)], color: isDark ? "#38bdf8" : "#0284c7" },
+    { tag: [t.string, t.special(t.string)], color: isDark ? "#34d399" : "#059669" },
+    { tag: [t.number, t.bool, t.null], color: isDark ? "#fbbf24" : "#d97706" },
+    { tag: [t.comment, t.lineComment, t.blockComment], color: isDark ? "#64748b" : "#94a3b8", fontStyle: "italic" },
+    { tag: [t.operator, t.punctuation], color: isDark ? "#94a3b8" : "#475569" },
+    { tag: [t.typeName, t.propertyName], color: isDark ? "#c084fc" : "#7c3aed" },
+  ]);
+
+  return [baseTheme, syntaxHighlighting(highlightStyle)];
+}

@@ -1,0 +1,203 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref } from "vue";
+import { GripVertical, X } from "lucide-vue-next";
+import type { DockZone, PanelPlacement } from "@/composables/useWorkspaceLayout";
+
+const props = defineProps<{
+  zone: DockZone;
+  panels: PanelPlacement[];
+  size: number;
+  draggingPanelId: string | null;
+  orientation?: "vertical" | "horizontal";
+}>();
+
+const emit = defineEmits<{
+  (e: "start-drag", id: PanelPlacement["id"]): void;
+  (e: "end-drag"): void;
+  (e: "drop-zone", zone: DockZone): void;
+  (e: "close-panel", id: PanelPlacement["id"]): void;
+  (e: "resize", nextSize: number): void;
+}>();
+
+const hostRef = ref<HTMLElement | null>(null);
+const isHorizontal = computed(() => props.orientation === "horizontal");
+
+const containerStyle = computed(() => {
+  if (props.panels.length === 0) return undefined;
+  return isHorizontal.value ? { height: `${props.size}px` } : { width: `${props.size}px` };
+});
+
+const handlePositionClass = computed(() => {
+  if (props.zone === "left" || props.zone === "inner-left") {
+    return "top-0 right-0 bottom-0 w-1 cursor-col-resize";
+  }
+  if (props.zone === "right" || props.zone === "inner-right") {
+    return "top-0 left-0 bottom-0 w-1 cursor-col-resize";
+  }
+  return "top-0 left-0 right-0 h-1 cursor-row-resize";
+});
+
+let activeMove: ((e: PointerEvent) => void) | null = null;
+let activeUp: (() => void) | null = null;
+
+function stopResize() {
+  if (activeMove) window.removeEventListener("pointermove", activeMove);
+  if (activeUp) window.removeEventListener("pointerup", activeUp);
+  activeMove = null;
+  activeUp = null;
+  document.body.style.userSelect = "";
+}
+
+function startResize(event: PointerEvent) {
+  event.preventDefault();
+  const startCoord = isHorizontal.value ? event.clientY : event.clientX;
+  const startSize = props.size;
+  const sign =
+    props.zone === "right" || props.zone === "inner-right" || props.zone === "bottom" || props.zone === "inner-bottom"
+      ? -1
+      : 1;
+
+  document.body.style.userSelect = "none";
+
+  activeMove = (moveEvent: PointerEvent) => {
+    const currentCoord = isHorizontal.value ? moveEvent.clientY : moveEvent.clientX;
+    const delta = (currentCoord - startCoord) * sign;
+    emit("resize", startSize + delta);
+  };
+
+  activeUp = () => {
+    stopResize();
+  };
+
+  window.addEventListener("pointermove", activeMove);
+  window.addEventListener("pointerup", activeUp);
+}
+
+function startSplitResize(event: PointerEvent, index: number) {
+  event.preventDefault();
+  const panelA = props.panels[index];
+  const panelB = props.panels[index + 1];
+  if (!panelA || !panelB || !hostRef.value) return;
+
+  const rect = hostRef.value.getBoundingClientRect();
+  const totalPx = isHorizontal.value ? rect.width : rect.height;
+  if (totalPx <= 0) return;
+
+  const totalWeight = props.panels.reduce((acc, p) => acc + (p.weight || 1), 0);
+  const startCoord = isHorizontal.value ? event.clientX : event.clientY;
+  const startWeightA = panelA.weight || 1;
+  const startWeightB = panelB.weight || 1;
+  const combinedWeight = startWeightA + startWeightB;
+  const minWeight = Math.min(0.25, combinedWeight * 0.15);
+
+  document.body.style.userSelect = "none";
+
+  activeMove = (moveEvent: PointerEvent) => {
+    const currentCoord = isHorizontal.value ? moveEvent.clientX : moveEvent.clientY;
+    const deltaPx = currentCoord - startCoord;
+    const deltaWeight = (deltaPx / totalPx) * totalWeight;
+    const nextA = Math.max(minWeight, Math.min(combinedWeight - minWeight, startWeightA + deltaWeight));
+    panelA.weight = Number(nextA.toFixed(4));
+    panelB.weight = Number((combinedWeight - nextA).toFixed(4));
+  };
+
+  activeUp = () => {
+    stopResize();
+  };
+
+  window.addEventListener("pointermove", activeMove);
+  window.addEventListener("pointerup", activeUp);
+}
+
+onBeforeUnmount(() => {
+  stopResize();
+});
+
+function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", id);
+  }
+  emit("start-drag", id);
+}
+</script>
+
+<template>
+  <div
+    ref="hostRef"
+    v-if="panels.length > 0 || draggingPanelId"
+    class="relative flex min-w-0 min-h-0 flex-shrink-0 dbn-panel"
+    :style="containerStyle"
+    :class="[
+      isHorizontal ? 'flex-row border-t dbn-border w-full' : 'flex-col h-full',
+      zone === 'left' || zone === 'inner-left' ? 'border-r dbn-border' : '',
+      zone === 'right' || zone === 'inner-right' ? 'border-l dbn-border' : '',
+      panels.length === 0 ? (isHorizontal ? 'h-10 w-full' : 'w-12 h-full') : '',
+    ]"
+    @dragover.prevent
+    @drop.prevent="emit('drop-zone', zone)"
+  >
+    <!-- Drop target overlay when dragging -->
+    <div
+      v-if="draggingPanelId"
+      class="absolute inset-1 z-30 rounded-md border-2 border-dashed flex items-center justify-center text-[11px] font-medium pointer-events-none"
+      style="border-color: var(--dbn-accent); background-color: var(--dbn-accent-soft)"
+    >
+      Drop: {{ zone }}
+    </div>
+
+    <template v-for="(panel, idx) in panels" :key="panel.id">
+      <div
+        class="flex flex-col min-w-0 min-h-0 overflow-hidden"
+        :style="{ flex: `${panel.weight || 1} 1 0%` }"
+      >
+        <!-- Draggable Panel Header -->
+        <div
+          draggable="true"
+          class="h-7 px-2 border-b dbn-border dbn-elevated flex items-center justify-between text-[11px] font-semibold capitalize tracking-wide dbn-muted cursor-grab active:cursor-grabbing select-none flex-shrink-0"
+          @dragstart="onDragStart($event, panel.id)"
+          @dragend="emit('end-drag')"
+        >
+          <span class="flex items-center gap-1 truncate">
+            <GripVertical class="w-3 h-3 opacity-60" />
+            <span class="truncate">{{ panel.title }}</span>
+          </span>
+          <div class="flex items-center gap-0.5" @mousedown.stop>
+            <slot name="actions" :panel-id="panel.id" />
+            <button
+              type="button"
+              class="p-0.5 rounded hover:text-rose-400"
+              title="Hide panel"
+              @click.stop="emit('close-panel', panel.id)"
+            >
+              <X class="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+
+        <!-- Panel Body Slot -->
+        <div class="flex-1 min-h-0 overflow-hidden flex flex-col">
+          <slot :panel-id="panel.id" />
+        </div>
+      </div>
+
+      <!-- Inter-panel Splitter (top/down for vertical zones, left/right for horizontal zones) -->
+      <div
+        v-if="idx < panels.length - 1"
+        class="flex-shrink-0 dbn-border transition-colors hover:bg-indigo-500/60"
+        :class="isHorizontal ? 'w-1 h-full border-r cursor-col-resize' : 'h-1 w-full border-b cursor-row-resize'"
+        title="Drag to resize split"
+        @pointerdown="startSplitResize($event, idx)"
+      />
+    </template>
+
+    <!-- Outer Zone Resize Handle -->
+    <div
+      v-if="panels.length > 0"
+      class="absolute z-20 transition-colors hover:bg-indigo-500/60"
+      :class="handlePositionClass"
+      title="Drag to resize zone"
+      @pointerdown="startResize"
+    />
+  </div>
+</template>

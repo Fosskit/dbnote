@@ -1,0 +1,32 @@
+[project]
+name = "dbnote"
+version = "0.1.0"
+description = "DBNotebook — Python-powered database explorer, query console, and SQL notebook"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn[standard]>=0.32.0",
+  "pydantic>=2.10.0",
+  "aiosqlite>=0.20.0",
+  "sqlglot>=26.0.0",
+  "keyring>=25.0.0",
+  "cryptography>=44.0.0",
+  "httpx>=0.28.0",
+  "pywebview>=5.3",
+  "sshtunnel>=0.4.0",
+  "paramiko>=3.5.0",
+]
+
+[project.optional-dependencies]
+drivers = [
+  "pymysql>=1.1.1",
+  "clickhouse-connect>=0.8.0",
+  "redis>=5.2.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["backend/src"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"

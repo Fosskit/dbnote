@@ -1,0 +1,101 @@
+<script setup lang="ts">
+import { FileSpreadsheet } from "lucide-vue-next";
+import AppIcon from "@/components/ui/AppIcon.vue";
+import type { PanelId } from "@/composables/useWorkspaceLayout";
+
+defineProps<{
+  panelId: PanelId;
+}>();
+
+const emit = defineEmits<{
+  (e: "open-drivers"): void;
+  (e: "import-excel"): void;
+  (e: "new-group"): void;
+  (e: "new-connection"): void;
+  (e: "new-query"): void;
+  (e: "new-notebook"): void;
+  (e: "attach-folder"): void;
+  (e: "new-sql-folder"): void;
+  (e: "new-sql-file"): void;
+  (e: "refresh-sql-files"): void;
+  (e: "refresh-active-connections"): void;
+  (e: "refresh-snapshots"): void;
+  (e: "clear-finished-jobs"): void;
+}>();
+</script>
+
+<template>
+  <template v-if="panelId === 'explorer'">
+    <button type="button" class="p-0.5 rounded hover:opacity-100" title="Import Excel" @click.stop="emit('import-excel')">
+      <FileSpreadsheet class="w-3.5 h-3.5 text-emerald-400" />
+    </button>
+    <button type="button" class="p-0.5 rounded hover:opacity-100" title="Driver Manager" @click.stop="emit('open-drivers')">
+      <AppIcon name="drivers" size-class="w-3.5 h-3.5" />
+    </button>
+    <button type="button" class="p-0.5 rounded hover:opacity-100" title="New Connection Group" @click.stop="emit('new-group')">
+      <AppIcon name="folder-plus" size-class="w-3.5 h-3.5" />
+    </button>
+    <button type="button" class="p-0.5 rounded hover:opacity-100" title="New Connection" @click.stop="emit('new-connection')">
+      <AppIcon name="plus" size-class="w-3.5 h-3.5" />
+    </button>
+  </template>
+  <button
+    v-else-if="panelId === 'queries'"
+    type="button"
+    class="p-0.5 rounded hover:opacity-100"
+    title="New Query"
+    @click.stop="emit('new-query')"
+  >
+    <AppIcon name="plus" size-class="w-3.5 h-3.5" />
+  </button>
+  <button
+    v-else-if="panelId === 'notebooks'"
+    type="button"
+    class="p-0.5 rounded hover:opacity-100"
+    title="New Notebook"
+    @click.stop="emit('new-notebook')"
+  >
+    <AppIcon name="folder-plus" size-class="w-3.5 h-3.5" />
+  </button>
+  <template v-else-if="panelId === 'sql-files'">
+    <button type="button" class="p-0.5 rounded hover:opacity-100" title="Attach Folder" @click.stop="emit('attach-folder')">
+      <AppIcon name="link" size-class="w-3.5 h-3.5" />
+    </button>
+    <button type="button" class="p-0.5 rounded hover:opacity-100" title="New Folder" @click.stop="emit('new-sql-folder')">
+      <AppIcon name="folder-plus" size-class="w-3.5 h-3.5" />
+    </button>
+    <button type="button" class="p-0.5 rounded hover:opacity-100" title="New SQL File" @click.stop="emit('new-sql-file')">
+      <AppIcon name="plus" size-class="w-3.5 h-3.5" />
+    </button>
+    <button type="button" class="p-0.5 rounded hover:opacity-100" title="Refresh" @click.stop="emit('refresh-sql-files')">
+      <AppIcon name="refresh" size-class="w-3.5 h-3.5" />
+    </button>
+  </template>
+  <button
+    v-else-if="panelId === 'active-connections'"
+    type="button"
+    class="p-0.5 rounded hover:opacity-100"
+    title="Refresh Active Sessions"
+    @click.stop="emit('refresh-active-connections')"
+  >
+    <AppIcon name="refresh" size-class="w-3.5 h-3.5" />
+  </button>
+  <button
+    v-else-if="panelId === 'snapshots'"
+    type="button"
+    class="p-0.5 rounded hover:opacity-100"
+    title="Refresh Snapshots"
+    @click.stop="emit('refresh-snapshots')"
+  >
+    <AppIcon name="refresh" size-class="w-3.5 h-3.5" />
+  </button>
+  <button
+    v-else-if="panelId === 'jobs'"
+    type="button"
+    class="p-0.5 rounded hover:opacity-100"
+    title="Clear Finished Jobs"
+    @click.stop="emit('clear-finished-jobs')"
+  >
+    <AppIcon name="trash" size-class="w-3.5 h-3.5" />
+  </button>
+</template>

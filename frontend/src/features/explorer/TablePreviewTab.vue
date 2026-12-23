@@ -1,0 +1,479 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from "vue";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
+  Columns3,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Table2,
+  Trash2,
+} from "lucide-vue-next";
+import { api, type TableColumnInfo, type TableRowsPage, type TableRowUpdate } from "@/lib/api";
+
+const props = defineProps<{
+  connectionId: string;
+  database?: string;
+  tableName: string;
+}>();
+
+const viewTab = ref<"data" | "columns" | "ddl">("data");
+const loading = ref(false);
+const saving = ref(false);
+const error = ref<string | null>(null);
+const statusMessage = ref<string | null>(null);
+
+const whereClause = ref("");
+const orderBy = ref("");
+const pageIndex = ref(0);
+const pageSize = ref(50);
+const rowsPage = ref<TableRowsPage | null>(null);
+const columns = ref<TableColumnInfo[]>([]);
+const ddl = ref("");
+
+// Inline editing state
+const txMode = ref<"auto" | "manual">("auto");
+const selectedRowIndex = ref<number | null>(null);
+const editingCell = ref<{ rowIdx: number; colIdx: number } | null>(null);
+const editingValue = ref("");
+const stagedEdits = reactive<Record<string, unknown>>({});
+const insertedRows = ref<Array<Record<string, unknown>>>([]);
+const deletedRowIndices = ref<Set<number>>(new Set());
+
+const pkColumns = computed(() => columns.value.filter((c) => c.primaryKey).map((c) => c.name));
+const columnMetaByName = computed(() => {
+  const map: Record<string, TableColumnInfo> = {};
+  for (const col of columns.value) map[col.name] = col;
+  return map;
+});
+
+const pendingCount = computed(
+  () => Object.keys(stagedEdits).length + insertedRows.value.length + deletedRowIndices.value.size,
+);
+
+const totalPages = computed(() => {
+  const total = rowsPage.value?.totalRows ?? 0;
+  return Math.max(1, Math.ceil(total / pageSize.value));
+});
+
+function clearStaged() {
+  for (const key of Object.keys(stagedEdits)) delete stagedEdits[key];
+  insertedRows.value = [];
+  deletedRowIndices.value = new Set();
+  editingCell.value = null;
+}
+
+async function loadData() {
+  loading.value = true;
+  error.value = null;
+  try {
+    const [page, cols, ddlRes] = await Promise.all([
+      api.fetchTableRows(
+        props.connectionId,
+        props.tableName,
+        pageIndex.value * pageSize.value,
+        pageSize.value,
+        props.database,
+        whereClause.value,
+        orderBy.value,
+      ),
+      api.listColumns(props.connectionId, props.tableName, props.database),
+      api.getDdl(props.connectionId, props.tableName, props.database),
+    ]);
+    rowsPage.value = page;
+    columns.value = cols;
+    ddl.value = ddlRes.ddl;
+    clearStaged();
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    loading.value = false;
+  }
+}
+
+function rowWhereKey(row: unknown[]): Record<string, unknown> {
+  const cols = rowsPage.value?.columns ?? [];
+  const keyCols = pkColumns.value.length > 0 ? pkColumns.value : cols;
+  const where: Record<string, unknown> = {};
+  for (const colName of keyCols) {
+    const idx = cols.indexOf(colName);
+    if (idx >= 0) where[colName] = row[idx];
+  }
+  return where;
+}
+
+function cellDisplayValue(rowIdx: number, colIdx: number, raw: unknown): unknown {
+  const key = `${rowIdx}:${colIdx}`;
+  return key in stagedEdits ? stagedEdits[key] : raw;
+}
+
+function isCellEdited(rowIdx: number, colIdx: number): boolean {
+  return `${rowIdx}:${colIdx}` in stagedEdits;
+}
+
+function startEditCell(rowIdx: number, colIdx: number, currentVal: unknown) {
+  editingCell.value = { rowIdx, colIdx };
+  editingValue.value = currentVal === null || currentVal === undefined ? "" : String(currentVal);
+}
+
+async function commitCellEdit() {
+  if (!editingCell.value || !rowsPage.value) return;
+  const { rowIdx, colIdx } = editingCell.value;
+  const original = rowsPage.value.rows[rowIdx]?.[colIdx];
+  const nextVal: unknown = editingValue.value === "" && original === null ? null : editingValue.value;
+  editingCell.value = null;
+
+  if (String(original ?? "") === String(nextVal ?? "")) return;
+
+  if (txMode.value === "auto") {
+    const colName = rowsPage.value.columns[colIdx];
+    const where = rowWhereKey(rowsPage.value.rows[rowIdx]);
+    saving.value = true;
+    error.value = null;
+    try {
+      await api.mutateTable(props.connectionId, props.tableName, {
+        database: props.database,
+        inserts: [],
+        updates: [{ where, values: { [colName]: nextVal } }],
+        deletes: [],
+      });
+      await loadData();
+      statusMessage.value = "Updated 1 cell";
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : String(err);
+    } finally {
+      saving.value = false;
+    }
+  } else {
+    stagedEdits[`${rowIdx}:${colIdx}`] = nextVal;
+  }
+}
+
+function addEmptyRow() {
+  if (!rowsPage.value) return;
+  const rowObj: Record<string, unknown> = {};
+  for (const col of rowsPage.value.columns) rowObj[col] = "";
+  insertedRows.value.push(rowObj);
+  if (txMode.value === "auto") txMode.value = "manual";
+}
+
+function toggleDeleteSelectedRow() {
+  if (selectedRowIndex.value === null) return;
+  const next = new Set(deletedRowIndices.value);
+  if (next.has(selectedRowIndex.value)) next.delete(selectedRowIndex.value);
+  else next.add(selectedRowIndex.value);
+  deletedRowIndices.value = next;
+  if (txMode.value === "auto") txMode.value = "manual";
+}
+
+async function commitAllChanges() {
+  if (!rowsPage.value || pendingCount.value === 0) return;
+  saving.value = true;
+  error.value = null;
+  statusMessage.value = null;
+  try {
+    const updatesMap = new Map<number, Record<string, unknown>>();
+    for (const [key, val] of Object.entries(stagedEdits)) {
+      const [rStr, cStr] = key.split(":");
+      const rIdx = Number(rStr);
+      const cIdx = Number(cStr);
+      const colName = rowsPage.value.columns[cIdx];
+      if (!updatesMap.has(rIdx)) updatesMap.set(rIdx, {});
+      updatesMap.get(rIdx)![colName] = val;
+    }
+
+    const updates: TableRowUpdate[] = [];
+    for (const [rIdx, values] of updatesMap.entries()) {
+      updates.push({
+        where: rowWhereKey(rowsPage.value.rows[rIdx]),
+        values,
+      });
+    }
+
+    const deletes: Array<Record<string, unknown>> = [];
+    for (const rIdx of deletedRowIndices.value) {
+      deletes.push(rowWhereKey(rowsPage.value.rows[rIdx]));
+    }
+
+    const res = await api.mutateTable(props.connectionId, props.tableName, {
+      database: props.database,
+      inserts: insertedRows.value,
+      updates,
+      deletes,
+    });
+    await loadData();
+    statusMessage.value = `Committed: +${res.inserted} inserted, ~${res.updated} updated, -${res.deleted} deleted`;
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    saving.value = false;
+  }
+}
+
+watch(
+  () => [props.connectionId, props.database, props.tableName, pageIndex.value],
+  () => {
+    void loadData();
+  },
+);
+
+onMounted(() => {
+  void loadData();
+});
+</script>
+
+<template>
+  <div class="flex flex-col h-full min-h-0 text-xs">
+    <!-- Top Mode + Actions Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b dbn-border dbn-panel">
+      <div class="flex items-center gap-1.5">
+        <button
+          type="button"
+          class="px-2.5 py-1 rounded inline-flex items-center gap-1"
+          :class="viewTab === 'data' ? 'dbn-accent-btn' : 'dbn-muted'"
+          @click="viewTab = 'data'"
+        >
+          <Table2 class="w-3.5 h-3.5" /> Data
+        </button>
+        <button
+          type="button"
+          class="px-2.5 py-1 rounded inline-flex items-center gap-1"
+          :class="viewTab === 'columns' ? 'dbn-accent-btn' : 'dbn-muted'"
+          @click="viewTab = 'columns'"
+        >
+          <Columns3 class="w-3.5 h-3.5" /> Columns ({{ columns.length }})
+        </button>
+        <button
+          type="button"
+          class="px-2.5 py-1 rounded inline-flex items-center gap-1"
+          :class="viewTab === 'ddl' ? 'dbn-accent-btn' : 'dbn-muted'"
+          @click="viewTab = 'ddl'"
+        >
+          <Code2 class="w-3.5 h-3.5" /> DDL
+        </button>
+      </div>
+
+      <div v-if="viewTab === 'data'" class="flex items-center gap-1.5">
+        <button
+          type="button"
+          class="px-2 py-1 rounded border dbn-border text-[11px]"
+          :class="txMode === 'manual' ? 'border-amber-600 text-amber-400 bg-amber-950/30' : ''"
+          title="Toggle Auto / Manual transaction staging"
+          @click="txMode = txMode === 'auto' ? 'manual' : 'auto'"
+        >
+          Tx: {{ txMode === "auto" ? "Auto" : "Manual" }}
+        </button>
+        <button
+          type="button"
+          class="px-2 py-1 rounded border dbn-border inline-flex items-center gap-1"
+          @click="addEmptyRow"
+        >
+          <Plus class="w-3.5 h-3.5" /> Add Row
+        </button>
+        <button
+          type="button"
+          class="px-2 py-1 rounded border dbn-border inline-flex items-center gap-1 disabled:opacity-40"
+          :disabled="selectedRowIndex === null"
+          @click="toggleDeleteSelectedRow"
+        >
+          <Trash2 class="w-3.5 h-3.5 text-red-400" /> Delete Row
+        </button>
+        <button
+          type="button"
+          class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1 disabled:opacity-40"
+          :disabled="pendingCount === 0 || saving"
+          @click="commitAllChanges"
+        >
+          <Check class="w-3.5 h-3.5" /> Commit{{ pendingCount > 0 ? ` (${pendingCount})` : "" }}
+        </button>
+        <button
+          type="button"
+          class="px-2 py-1 rounded border dbn-border inline-flex items-center gap-1 disabled:opacity-40"
+          :disabled="pendingCount === 0"
+          @click="clearStaged"
+        >
+          <RotateCcw class="w-3.5 h-3.5" /> Rollback
+        </button>
+        <button
+          type="button"
+          class="px-2 py-1 rounded border dbn-border inline-flex items-center gap-1"
+          :disabled="loading"
+          @click="loadData"
+        >
+          <RefreshCw class="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+
+    <!-- WHERE / ORDER BY Bar -->
+    <div v-if="viewTab === 'data'" class="flex items-center gap-2 px-3 py-1.5 border-b dbn-border dbn-panel">
+      <div class="flex items-center gap-1.5 flex-1">
+        <span class="font-mono text-[11px] dbn-muted">WHERE</span>
+        <input
+          v-model="whereClause"
+          class="flex-1 rounded border dbn-input px-2 py-0.5 font-mono text-xs"
+          placeholder="id > 0 AND status = 'active'"
+          @keydown.enter.prevent="pageIndex = 0; loadData()"
+        />
+      </div>
+      <div class="flex items-center gap-1.5 w-64">
+        <span class="font-mono text-[11px] dbn-muted">ORDER BY</span>
+        <input
+          v-model="orderBy"
+          class="flex-1 rounded border dbn-input px-2 py-0.5 font-mono text-xs"
+          placeholder="id DESC"
+          @keydown.enter.prevent="pageIndex = 0; loadData()"
+        />
+      </div>
+      <button type="button" class="px-2.5 py-0.5 rounded dbn-elevated border dbn-border" @click="pageIndex = 0; loadData()">
+        Apply
+      </button>
+    </div>
+
+    <div v-if="error" class="mx-3 mt-2 rounded border border-red-800 bg-red-950/50 px-3 py-1.5 text-red-300">
+      {{ error }}
+    </div>
+    <div v-else-if="statusMessage" class="mx-3 mt-2 rounded border border-emerald-800 bg-emerald-950/40 px-3 py-1.5 text-emerald-300">
+      {{ statusMessage }}
+    </div>
+
+    <!-- Data Grid -->
+    <template v-if="viewTab === 'data'">
+      <div class="flex-1 overflow-auto">
+        <table v-if="rowsPage" class="w-full border-collapse">
+          <thead class="sticky top-0 dbn-elevated border-b dbn-border z-10">
+            <tr>
+              <th class="px-2.5 py-1.5 text-left dbn-muted border-r dbn-border w-12">#</th>
+              <th
+                v-for="col in rowsPage.columns"
+                :key="col"
+                class="px-2.5 py-1 text-left border-r dbn-border whitespace-nowrap"
+              >
+                <div class="flex items-center gap-1 font-medium">
+                  <KeyRound v-if="columnMetaByName[col]?.primaryKey" class="w-3 h-3 text-amber-400" />
+                  <span>{{ col }}</span>
+                </div>
+                <div v-if="columnMetaByName[col]" class="text-[10px] font-mono dbn-muted">
+                  {{ columnMetaByName[col].dataType }}
+                </div>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <!-- Inserted Rows -->
+            <tr
+              v-for="(ins, iIdx) in insertedRows"
+              :key="`ins-${iIdx}`"
+              class="border-b border-emerald-800/50 bg-emerald-950/20"
+            >
+              <td class="px-2.5 py-1 font-mono text-emerald-400 border-r border-zinc-800">+{{ iIdx + 1 }}</td>
+              <td v-for="col in rowsPage.columns" :key="col" class="px-1.5 py-0.5 border-r border-zinc-800">
+                <input
+                  v-model="ins[col]"
+                  class="w-full bg-zinc-950 border border-emerald-700/60 rounded px-1.5 py-0.5 font-mono text-xs"
+                />
+              </td>
+            </tr>
+
+            <!-- Existing Rows -->
+            <tr
+              v-for="(row, rIdx) in rowsPage.rows"
+              :key="rIdx"
+              class="border-b dbn-border cursor-pointer"
+              :class="[
+                selectedRowIndex === rIdx ? 'dbn-accent-active' : 'hover:opacity-90',
+                deletedRowIndices.has(rIdx) ? 'bg-rose-500/15 line-through opacity-70' : '',
+              ]"
+              @click="selectedRowIndex = rIdx"
+            >
+              <td class="px-2.5 py-1 font-mono dbn-muted border-r dbn-border">
+                {{ pageIndex * pageSize + rIdx + 1 }}
+              </td>
+              <td
+                v-for="(cell, cIdx) in row"
+                :key="cIdx"
+                class="px-2.5 py-1 font-mono border-r dbn-border max-w-[300px] truncate"
+                :class="[
+                  cellDisplayValue(rIdx, cIdx, cell) === null || cellDisplayValue(rIdx, cIdx, cell) === undefined
+                    ? 'dbn-muted italic'
+                    : '',
+                  isCellEdited(rIdx, cIdx) ? 'bg-amber-500/20 text-amber-400' : '',
+                ]"
+                @dblclick="startEditCell(rIdx, cIdx, cellDisplayValue(rIdx, cIdx, cell))"
+              >
+                <input
+                  v-if="editingCell?.rowIdx === rIdx && editingCell?.colIdx === cIdx"
+                  v-model="editingValue"
+                  autofocus
+                  class="w-full dbn-input border rounded px-1 py-0.5 font-mono text-xs"
+                  @blur="commitCellEdit"
+                  @keydown.enter.prevent="commitCellEdit"
+                  @keydown.escape.prevent="editingCell = null"
+                />
+                <span v-else>
+                  {{
+                    cellDisplayValue(rIdx, cIdx, cell) === null || cellDisplayValue(rIdx, cIdx, cell) === undefined
+                      ? "NULL"
+                      : cellDisplayValue(rIdx, cIdx, cell)
+                  }}
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div v-if="rowsPage" class="flex items-center justify-between px-4 py-2 border-t dbn-border dbn-muted">
+        <span>{{ rowsPage.totalRows }} total rows (double-click any cell to edit)</span>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            class="p-1 rounded border dbn-border disabled:opacity-40"
+            :disabled="pageIndex <= 0"
+            @click="pageIndex--"
+          >
+            <ChevronLeft class="w-3.5 h-3.5" />
+          </button>
+          <span>Page {{ pageIndex + 1 }} / {{ totalPages }}</span>
+          <button
+            type="button"
+            class="p-1 rounded border dbn-border disabled:opacity-40"
+            :disabled="pageIndex + 1 >= totalPages"
+            @click="pageIndex++"
+          >
+            <ChevronRight class="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </template>
+
+    <div v-else-if="viewTab === 'columns'" class="flex-1 overflow-auto p-4">
+      <table class="w-full border dbn-border border-collapse">
+        <thead class="dbn-elevated border-b dbn-border">
+          <tr>
+            <th class="px-3 py-1.5 text-left border-r dbn-border">Column</th>
+            <th class="px-3 py-1.5 text-left border-r dbn-border">Type</th>
+            <th class="px-3 py-1.5 text-left border-r dbn-border">Nullable</th>
+            <th class="px-3 py-1.5 text-left border-r dbn-border">PK</th>
+            <th class="px-3 py-1.5 text-left">Default</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="col in columns" :key="col.name" class="border-b dbn-border">
+            <td class="px-3 py-1.5 font-mono border-r dbn-border">{{ col.name }}</td>
+            <td class="px-3 py-1.5 font-mono dbn-muted border-r dbn-border">{{ col.dataType }}</td>
+            <td class="px-3 py-1.5 border-r dbn-border">{{ col.nullable ? "YES" : "NO" }}</td>
+            <td class="px-3 py-1.5 border-r dbn-border">{{ col.primaryKey ? "PK" : "" }}</td>
+            <td class="px-3 py-1.5 font-mono dbn-muted">{{ col.defaultValue ?? "" }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <pre v-else class="flex-1 overflow-auto p-4 font-mono text-xs whitespace-pre-wrap">{{ ddl || "-- No DDL available" }}</pre>
+  </div>
+</template>

@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+:root {
+  --dbn-canvas: #09090b;
+  --dbn-rail: #0d0d10;
+  --dbn-panel: #131316;
+  --dbn-elevated: #1b1b1f;
+  --dbn-input: #101013;
+  --dbn-border: rgb(39 39 42);
+  --dbn-text: #fafafa;
+  --dbn-muted: #a1a1aa;
+  --dbn-accent: #4f46e5;
+  --dbn-accent-hover: #6366f1;
+  --dbn-accent-soft: rgb(79 70 229 / 0.18);
+  --dbn-scroll: rgb(63 63 70 / 0.85);
+}
+
+.dbn-canvas {
+  background-color: var(--dbn-canvas);
+  color: var(--dbn-text);
+}
+
+.dbn-rail {
+  background-color: var(--dbn-rail);
+  border-color: var(--dbn-border);
+}
+
+.dbn-panel {
+  background-color: var(--dbn-panel);
+  border-color: var(--dbn-border);
+}
+
+.dbn-elevated {
+  background-color: var(--dbn-elevated);
+  border-color: var(--dbn-border);
+}
+
+.dbn-input {
+  background-color: var(--dbn-input);
+  border-color: var(--dbn-border);
+  color: var(--dbn-text);
+}
+
+.dbn-border {
+  border-color: var(--dbn-border);
+}
+
+.dbn-muted {
+  color: var(--dbn-muted);
+}
+
+.dbn-accent-btn {
+  background-color: var(--dbn-accent);
+  color: #ffffff;
+}
+
+.dbn-accent-btn:hover:not(:disabled) {
+  background-color: var(--dbn-accent-hover);
+}
+
+.dbn-accent-active {
+  background-color: var(--dbn-accent-soft);
+  border-color: var(--dbn-accent);
+}
+
+/* Hand pointer for all interactive buttons and controls */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+[role="checkbox"]:not(:disabled),
+a[href] {
+  cursor: pointer;
+}
+
+button:disabled,
+[role="button"][aria-disabled="true"],
+[role="checkbox"][aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+::selection {
+  background-color: var(--dbn-accent-soft);
+}
+
+/* Desktop scrollbar styling */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--dbn-scroll) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--dbn-scroll);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
