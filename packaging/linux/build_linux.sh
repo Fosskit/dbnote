@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-0.2.0-beta.1}"
+VERSION="${1:-0.2.0-beta.2}"
 mkdir -p dist-installers
 
 if [ -f packaging/assets/dbnote.png ] && [ -d dist/DBNote ]; then

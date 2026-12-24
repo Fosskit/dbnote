@@ -66,7 +66,7 @@ def mount_frontend_dist(dist_dir: Path | None = None) -> None:
         candidate = resolved / full_path
         if full_path and candidate.is_file():
             return FileResponse(candidate)
-        return FileResponse(index_file)
+        return FileResponse(index_file, headers={"Cache-Control": "no-store"})
 
 
 mount_frontend_dist()
