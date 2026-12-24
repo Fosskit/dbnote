@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-import datetime as dt
-import os
 from pathlib import Path
 from typing import Any
 
@@ -10,102 +7,15 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from api.deps import (
-    DATA_DIR,
-    _conn_store,
-    _driver_manager,
     _job_manager,
-    _notebook_store,
     _query_service,
-    _query_store,
-    _require_conn,
-    _sql_file_store,
-    _task_store,
-    _tx_manager,
     _workspace_store,
 )
-from core.tool_runners import (
-    execute_saved_task,
-    execute_task_list,
-    run_backup_tool,
-    run_dump_tool,
-    run_export_tool,
-    run_multi_transfer,
-)
 from core.updater import apply_downloaded_update, check_for_update, download_update_installer, get_system_info
-from drivers import (
-    MAX_CONCURRENT_PER_CONNECTION,
-    DriverNotInstalledError,
-    cancel_queries_for_connection,
-    list_active_leases,
-    stream_transfer_table,
-    test_connection,
-    with_driver,
-)
-from formats.excel_import import (
-    infer_column_type,
-    preview_excel,
-    read_excel_rows_for_import,
-    sanitize_sql_identifier,
-)
 from models import (
-    ActiveConnectionsSnapshot,
-    ActiveSessionEntry,
-    AttachedFolder,
-    BackupToolRequest,
     BackgroundJob,
-    CancelQueryRequest,
-    ConnectionConfig,
-    ConnectionGroup,
-    ConnectionPoolSummary,
-    ConnectionSchemaCache,
-    ConnectionTestResult,
-    ContentSearchMatch,
-    DriverKind,
-    DriverManifest,
-    DriverStatus,
-    DumpToolRequest,
-    ExcelColumnSuggestion,
-    ExcelImportRequest,
-    ExcelImportResult,
-    ExcelPreviewRequest,
-    ExcelPreviewResponse,
-    ExportToolRequest,
-    InferColumnsRequest,
-    MultiTransferRequest,
-    NotebookLibrary,
-    NotebookMeta,
-    NotebookPage,
-    NotebookSnapshot,
-    NotebookSnapshotMeta,
-    NotebookSnapshotPage,
-    QueryRequest,
-    QueryResult,
-    RowsTransferRequest,
-    SavedQuery,
-    SavedTask,
-    SavedTaskCreate,
-    SavedTaskUpdate,
-    SnapshotSummary,
-    SqlDiagnostic,
-    SqlFileNode,
-    SqlTextRequest,
-    TableAlterRequest,
-    TableColumnInfo,
-    TableDetails,
-    TableMutationRequest,
-    TableMutationResult,
-    TableRowsPage,
-    TableTransferRequest,
-    TaskList,
-    TaskListCreate,
-    TaskListUpdate,
-    TaskRunRequest,
-    ToolRunResult,
-    TransactionStatus,
-    TransferResult,
     WorkspaceState,
 )
-from sql import format_sql, validate_sql_syntax
 
 router = APIRouter()
 

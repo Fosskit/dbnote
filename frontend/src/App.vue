@@ -797,6 +797,44 @@ onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", flushWorkspaceSave);
   window.removeEventListener("keydown", handleGlobalShortcut, true);
 });
+
+const dockCommonProps = computed(() => ({
+  draggingPanelId: draggingPanelId.value,
+  groups: groups.value,
+  connections: connections.value,
+  savedQueries: savedQueries.value,
+  activeConnectionId: activeConnectionId.value,
+  copiedTable: copiedTable.value,
+  activeExplorerTable: activeExplorerTable.value,
+  activeQueryId: activeTab.value?.savedQueryId ?? null,
+  activePageId: activeTab.value?.notebookPageId ?? null,
+}));
+
+const dockCommonListeners = {
+  "start-drag": startDrag,
+  "end-drag": endDrag,
+  "drop-zone": (z: Parameters<typeof movePanelToZone>[1]) => movePanelToZone(draggingPanelId.value!, z),
+  "close-panel": togglePanel,
+  "register-ref": registerSidebarRef,
+  "open-drivers": () => { driversDialogOpen.value = true; },
+  "import-excel": (ev?: { connectionId?: string; database?: string }) => openExcelImport(ev?.connectionId, ev?.database),
+  "new-connection": () => { editingConn.value = null; connDialogOpen.value = true; },
+  "edit-connection": (c: ConnectionConfig) => { editingConn.value = c; connDialogOpen.value = true; },
+  "select-connection": (id: string) => { activeConnectionId.value = id; },
+  "expanded-change": handleExplorerExpandedChange,
+  "new-query": (p?: Parameters<typeof createNewQuery>[0]) => createNewQuery(p),
+  "open-table": openTableTab,
+  "open-table-details": openTableDetailsTab,
+  "copy-table": handleCopyTable,
+  "paste-table": openPasteTable,
+  refresh,
+  "open-query": openSavedQueryTab,
+  "delete-query": deleteSavedQuery,
+  "open-page": openNotebookPageTab,
+  "page-deleted": closeNotebookPageTab,
+  "open-file": openSqlFileTab,
+  "open-snapshot": openSnapshotTab,
+};
 </script>
 
 <template>
@@ -905,39 +943,9 @@ onBeforeUnmount(() => {
             zone="left"
             :panels="panelsInZone('left')"
             :size="zoneSizes.left"
-            :dragging-panel-id="draggingPanelId"
-            :groups="groups"
-            :connections="connections"
-            :saved-queries="savedQueries"
-            :active-connection-id="activeConnectionId"
-            :copied-table="copiedTable"
-            :active-explorer-table="activeExplorerTable"
-            :active-query-id="activeTab?.savedQueryId ?? null"
-            :active-page-id="activeTab?.notebookPageId ?? null"
-            @start-drag="startDrag"
-            @end-drag="endDrag"
-            @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-            @close-panel="togglePanel"
+            v-bind="dockCommonProps"
+            v-on="dockCommonListeners"
             @resize="setZoneSize('left', $event)"
-            @register-ref="registerSidebarRef"
-            @open-drivers="driversDialogOpen = true"
-            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-            @new-connection="editingConn = null; connDialogOpen = true"
-            @edit-connection="editingConn = $event; connDialogOpen = true"
-            @select-connection="activeConnectionId = $event"
-            @expanded-change="handleExplorerExpandedChange"
-            @new-query="createNewQuery($event)"
-            @open-table="openTableTab"
-            @open-table-details="openTableDetailsTab"
-            @copy-table="handleCopyTable"
-            @paste-table="openPasteTable"
-            @refresh="refresh"
-            @open-query="openSavedQueryTab"
-            @delete-query="deleteSavedQuery"
-            @open-page="openNotebookPageTab"
-            @page-deleted="closeNotebookPageTab"
-            @open-file="openSqlFileTab"
-            @open-snapshot="openSnapshotTab($event)"
           />
 
           <!-- Zone: INNER-LEFT -->
@@ -945,39 +953,9 @@ onBeforeUnmount(() => {
             zone="inner-left"
             :panels="panelsInZone('inner-left')"
             :size="zoneSizes['inner-left']"
-            :dragging-panel-id="draggingPanelId"
-            :groups="groups"
-            :connections="connections"
-            :saved-queries="savedQueries"
-            :active-connection-id="activeConnectionId"
-            :copied-table="copiedTable"
-            :active-explorer-table="activeExplorerTable"
-            :active-query-id="activeTab?.savedQueryId ?? null"
-            :active-page-id="activeTab?.notebookPageId ?? null"
-            @start-drag="startDrag"
-            @end-drag="endDrag"
-            @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-            @close-panel="togglePanel"
+            v-bind="dockCommonProps"
+            v-on="dockCommonListeners"
             @resize="setZoneSize('inner-left', $event)"
-            @register-ref="registerSidebarRef"
-            @open-drivers="driversDialogOpen = true"
-            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-            @new-connection="editingConn = null; connDialogOpen = true"
-            @edit-connection="editingConn = $event; connDialogOpen = true"
-            @select-connection="activeConnectionId = $event"
-            @expanded-change="handleExplorerExpandedChange"
-            @new-query="createNewQuery($event)"
-            @open-table="openTableTab"
-            @open-table-details="openTableDetailsTab"
-            @copy-table="handleCopyTable"
-            @paste-table="openPasteTable"
-            @refresh="refresh"
-            @open-query="openSavedQueryTab"
-            @delete-query="deleteSavedQuery"
-            @open-page="openNotebookPageTab"
-            @page-deleted="closeNotebookPageTab"
-            @open-file="openSqlFileTab"
-            @open-snapshot="openSnapshotTab($event)"
           />
 
           <!-- CENTER CONTENT AREA (Tabs + Active View + Inner-Bottom) -->
@@ -1107,39 +1085,9 @@ onBeforeUnmount(() => {
               orientation="horizontal"
               :panels="panelsInZone('inner-bottom')"
               :size="zoneSizes['inner-bottom']"
-              :dragging-panel-id="draggingPanelId"
-              :groups="groups"
-              :connections="connections"
-              :saved-queries="savedQueries"
-              :active-connection-id="activeConnectionId"
-              :copied-table="copiedTable"
-              :active-explorer-table="activeExplorerTable"
-              :active-query-id="activeTab?.savedQueryId ?? null"
-              :active-page-id="activeTab?.notebookPageId ?? null"
-              @start-drag="startDrag"
-              @end-drag="endDrag"
-              @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-              @close-panel="togglePanel"
+              v-bind="dockCommonProps"
+              v-on="dockCommonListeners"
               @resize="setZoneSize('inner-bottom', $event)"
-              @register-ref="registerSidebarRef"
-              @open-drivers="driversDialogOpen = true"
-              @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-              @new-connection="editingConn = null; connDialogOpen = true"
-              @edit-connection="editingConn = $event; connDialogOpen = true"
-              @select-connection="activeConnectionId = $event"
-              @expanded-change="handleExplorerExpandedChange"
-              @new-query="createNewQuery($event)"
-              @open-table="openTableTab"
-              @open-table-details="openTableDetailsTab"
-              @copy-table="handleCopyTable"
-              @paste-table="openPasteTable"
-              @refresh="refresh"
-              @open-query="openSavedQueryTab"
-              @delete-query="deleteSavedQuery"
-              @open-page="openNotebookPageTab"
-              @page-deleted="closeNotebookPageTab"
-              @open-file="openSqlFileTab"
-              @open-snapshot="openSnapshotTab($event)"
             />
           </div>
 
@@ -1148,39 +1096,9 @@ onBeforeUnmount(() => {
             zone="inner-right"
             :panels="panelsInZone('inner-right')"
             :size="zoneSizes['inner-right']"
-            :dragging-panel-id="draggingPanelId"
-            :groups="groups"
-            :connections="connections"
-            :saved-queries="savedQueries"
-            :active-connection-id="activeConnectionId"
-            :copied-table="copiedTable"
-            :active-explorer-table="activeExplorerTable"
-            :active-query-id="activeTab?.savedQueryId ?? null"
-            :active-page-id="activeTab?.notebookPageId ?? null"
-            @start-drag="startDrag"
-            @end-drag="endDrag"
-            @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-            @close-panel="togglePanel"
+            v-bind="dockCommonProps"
+            v-on="dockCommonListeners"
             @resize="setZoneSize('inner-right', $event)"
-            @register-ref="registerSidebarRef"
-            @open-drivers="driversDialogOpen = true"
-            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-            @new-connection="editingConn = null; connDialogOpen = true"
-            @edit-connection="editingConn = $event; connDialogOpen = true"
-            @select-connection="activeConnectionId = $event"
-            @expanded-change="handleExplorerExpandedChange"
-            @new-query="createNewQuery($event)"
-            @open-table="openTableTab"
-            @open-table-details="openTableDetailsTab"
-            @copy-table="handleCopyTable"
-            @paste-table="openPasteTable"
-            @refresh="refresh"
-            @open-query="openSavedQueryTab"
-            @delete-query="deleteSavedQuery"
-            @open-page="openNotebookPageTab"
-            @page-deleted="closeNotebookPageTab"
-            @open-file="openSqlFileTab"
-            @open-snapshot="openSnapshotTab($event)"
           />
 
           <!-- Zone: RIGHT -->
@@ -1188,39 +1106,9 @@ onBeforeUnmount(() => {
             zone="right"
             :panels="panelsInZone('right')"
             :size="zoneSizes.right"
-            :dragging-panel-id="draggingPanelId"
-            :groups="groups"
-            :connections="connections"
-            :saved-queries="savedQueries"
-            :active-connection-id="activeConnectionId"
-            :copied-table="copiedTable"
-            :active-explorer-table="activeExplorerTable"
-            :active-query-id="activeTab?.savedQueryId ?? null"
-            :active-page-id="activeTab?.notebookPageId ?? null"
-            @start-drag="startDrag"
-            @end-drag="endDrag"
-            @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-            @close-panel="togglePanel"
+            v-bind="dockCommonProps"
+            v-on="dockCommonListeners"
             @resize="setZoneSize('right', $event)"
-            @register-ref="registerSidebarRef"
-            @open-drivers="driversDialogOpen = true"
-            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-            @new-connection="editingConn = null; connDialogOpen = true"
-            @edit-connection="editingConn = $event; connDialogOpen = true"
-            @select-connection="activeConnectionId = $event"
-            @expanded-change="handleExplorerExpandedChange"
-            @new-query="createNewQuery($event)"
-            @open-table="openTableTab"
-            @open-table-details="openTableDetailsTab"
-            @copy-table="handleCopyTable"
-            @paste-table="openPasteTable"
-            @refresh="refresh"
-            @open-query="openSavedQueryTab"
-            @delete-query="deleteSavedQuery"
-            @open-page="openNotebookPageTab"
-            @page-deleted="closeNotebookPageTab"
-            @open-file="openSqlFileTab"
-            @open-snapshot="openSnapshotTab($event)"
           />
         </div>
 
@@ -1230,39 +1118,9 @@ onBeforeUnmount(() => {
           orientation="horizontal"
           :panels="panelsInZone('bottom')"
           :size="zoneSizes.bottom"
-          :dragging-panel-id="draggingPanelId"
-          :groups="groups"
-          :connections="connections"
-          :saved-queries="savedQueries"
-          :active-connection-id="activeConnectionId"
-          :copied-table="copiedTable"
-          :active-explorer-table="activeExplorerTable"
-          :active-query-id="activeTab?.savedQueryId ?? null"
-          :active-page-id="activeTab?.notebookPageId ?? null"
-          @start-drag="startDrag"
-          @end-drag="endDrag"
-          @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-          @close-panel="togglePanel"
+          v-bind="dockCommonProps"
+          v-on="dockCommonListeners"
           @resize="setZoneSize('bottom', $event)"
-          @register-ref="registerSidebarRef"
-          @open-drivers="driversDialogOpen = true"
-          @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-          @new-connection="editingConn = null; connDialogOpen = true"
-          @edit-connection="editingConn = $event; connDialogOpen = true"
-          @select-connection="activeConnectionId = $event"
-          @expanded-change="handleExplorerExpandedChange"
-          @new-query="createNewQuery($event)"
-          @open-table="openTableTab"
-          @open-table-details="openTableDetailsTab"
-          @copy-table="handleCopyTable"
-          @paste-table="openPasteTable"
-          @refresh="refresh"
-          @open-query="openSavedQueryTab"
-          @delete-query="deleteSavedQuery"
-          @open-page="openNotebookPageTab"
-          @page-deleted="closeNotebookPageTab"
-          @open-file="openSqlFileTab"
-          @open-snapshot="openSnapshotTab($event)"
         />
       </div>
     </div>
