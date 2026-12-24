@@ -154,7 +154,7 @@ def open_driver(config: ConnectionConfig) -> DatabaseDriver:
     from drivers.sqlite import SqliteDriver
 
     if config.driver == "sqlite":
-        return SqliteDriver(config.database_path or ":memory:")
+        return SqliteDriver(config.database_path or ":memory:", connection_id=config.id)
     if config.driver in ("mariadb", "mysql"):
         return MariaDbDriver(config)
     if config.driver == "clickhouse":

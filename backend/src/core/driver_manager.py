@@ -180,8 +180,13 @@ class DriverManager:
         self._downloads_dir.mkdir(parents=True, exist_ok=True)
         tmp_whl = self._downloads_dir / f"pkg_{hashlib.sha256(wheel_bytes).hexdigest()[:8]}.whl"
         tmp_whl.write_bytes(wheel_bytes)
+        dest_root = self._packages_dir.resolve()
         with zipfile.ZipFile(tmp_whl, "r") as zf:
-            zf.extractall(self._packages_dir)
+            for member in zf.infolist():
+                target_path = (dest_root / member.filename).resolve()
+                if target_path != dest_root and not target_path.is_relative_to(dest_root):
+                    raise ValueError(f"Unsafe wheel entry path: {member.filename}")
+            zf.extractall(dest_root)
 
     async def install_driver(self, driver_id: DriverKind) -> DriverStatus:
         manifest = self.load_manifest()

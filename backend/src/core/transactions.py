@@ -80,23 +80,27 @@ class TransactionManager:
 
             tunnel_ctx = maybe_ssh_tunnel(config)
             eff = await tunnel_ctx.__aenter__()
-            ssl_cfg = {"check_hostname": eff.ssl_verify} if eff.ssl else None
+            try:
+                ssl_cfg = {"check_hostname": eff.ssl_verify} if eff.ssl else None
 
-            def _open():
-                c = pymysql.connect(
-                    host=eff.host or "127.0.0.1",
-                    port=eff.port or 3306,
-                    user=eff.username or "root",
-                    password=eff.password or "",
-                    database=eff.database or None,
-                    ssl=ssl_cfg,
-                    connect_timeout=10,
-                    autocommit=False,
-                )
-                c.begin()
-                return c
+                def _open():
+                    c = pymysql.connect(
+                        host=eff.host or "127.0.0.1",
+                        port=eff.port or 3306,
+                        user=eff.username or "root",
+                        password=eff.password or "",
+                        database=eff.database or None,
+                        ssl=ssl_cfg,
+                        connect_timeout=10,
+                        autocommit=False,
+                    )
+                    c.begin()
+                    return c
 
-            conn = await asyncio.to_thread(_open)
+                conn = await asyncio.to_thread(_open)
+            except Exception:
+                await tunnel_ctx.__aexit__(None, None, None)
+                raise
             self._sessions[config.id] = _ActiveSession(
                 driver=config.driver,
                 conn=conn,

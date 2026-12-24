@@ -70,7 +70,7 @@ class ClickHouseDriver:
                 finally:
                     kill_client.close()
 
-            register_query_canceller(query_id, _cancel)
+            register_query_canceller(query_id, _cancel, connection_id=self._config.id)
         try:
             res = client.query(sql, query_id=query_id) if query_id else client.query(sql)
             columns = list(res.column_names or [])
