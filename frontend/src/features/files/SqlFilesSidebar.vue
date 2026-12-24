@@ -100,7 +100,10 @@ function collectFolderOptions(nodes: SqlFileNode[], prefix = ""): SelectOption<s
   return options;
 }
 
-const folderOptions = computed(() => collectFolderOptions(tree.value));
+const folderOptions = computed<SelectOption<string>[]>(() => [
+  { value: "default::", label: "/ (Root)" },
+  ...collectFolderOptions(tree.value),
+]);
 
 function filterNodes(nodes: SqlFileNode[], query: string): SqlFileNode[] {
   if (!query) return nodes;

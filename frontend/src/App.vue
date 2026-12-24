@@ -811,7 +811,7 @@ onBeforeUnmount(() => {
         <img src="/logo.png" alt="DBNote" class="w-5 h-5 rounded object-contain" />
         <span class="text-xs font-semibold tracking-tight">DBNote</span>
         <span class="text-[10px] font-mono px-1.5 py-0.5 rounded dbn-elevated border dbn-border dbn-muted">
-          v{{ systemInfo?.version || "0.2.0-beta.3" }}
+          v{{ systemInfo?.version || "0.2.0-beta.4" }}
         </span>
       </div>
 
@@ -859,13 +859,13 @@ onBeforeUnmount(() => {
             class="w-8 h-8 rounded-md flex items-center justify-center transition-all"
             :class="
               isPanelVisible(item.id)
-                ? `${item.activeColor} dbn-elevated border dbn-border opacity-100`
-                : 'dbn-muted opacity-40 hover:opacity-75'
+                ? 'dbn-elevated border dbn-border opacity-100'
+                : 'opacity-45 hover:opacity-85'
             "
             :title="item.title"
             @click="togglePanel(item.id)"
           >
-            <AppIcon :name="item.icon" />
+            <AppIcon :name="item.icon" :class="item.activeColor" />
           </button>
         </div>
 
@@ -880,7 +880,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="w-8 h-8 rounded-md flex items-center justify-center dbn-muted hover:opacity-90"
+            class="w-8 h-8 rounded-md flex items-center justify-center text-violet-400 opacity-80 hover:opacity-100"
             title="Appearance & Icon Themes"
             @click="appearanceDialogOpen = true"
           >
@@ -888,7 +888,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="w-8 h-8 rounded-md flex items-center justify-center dbn-muted hover:opacity-90"
+            class="w-8 h-8 rounded-md flex items-center justify-center text-teal-400 opacity-80 hover:opacity-100"
             title="Driver Manager"
             @click="driversDialogOpen = true"
           >
@@ -1309,7 +1309,7 @@ onBeforeUnmount(() => {
           title="Check for Updates &amp; App Info"
           @click="updateDialogOpen = true"
         >
-          <span>DBNote v{{ systemInfo?.version || "0.2.0-beta.3" }}</span>
+          <span>DBNote v{{ systemInfo?.version || "0.2.0-beta.4" }}</span>
           <span
             v-if="availableUpdate?.updateAvailable"
             class="px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-400 text-[10px] font-sans font-medium"

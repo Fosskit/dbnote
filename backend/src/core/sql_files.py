@@ -120,16 +120,7 @@ class SqlFileStore:
         return nodes
 
     def list_tree(self) -> list[SqlFileNode]:
-        result: list[SqlFileNode] = [
-            SqlFileNode(
-                name="Scripts",
-                path="default::",
-                is_dir=True,
-                is_root=True,
-                root_id="default",
-                children=self._walk_dir("default", self._default_root, self._default_root),
-            )
-        ]
+        result: list[SqlFileNode] = self._walk_dir("default", self._default_root, self._default_root)
         for r in self._load_attached_roots():
             resolved = Path(r.path).resolve()
             if not resolved.is_dir():

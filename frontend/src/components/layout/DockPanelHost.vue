@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
 import { GripVertical, X } from "lucide-vue-next";
-import type { DockZone, PanelPlacement } from "@/composables/useWorkspaceLayout";
+import AppIcon, { type AppIconName } from "@/components/ui/AppIcon.vue";
+import type { DockZone, PanelId, PanelPlacement } from "@/composables/useWorkspaceLayout";
+
+const PANEL_ICON_META: Record<PanelId, { icon: AppIconName; color: string }> = {
+  explorer: { icon: "database", color: "text-sky-400" },
+  queries: { icon: "query", color: "text-cyan-400" },
+  notebooks: { icon: "notebook", color: "text-indigo-400" },
+  "sql-files": { icon: "sql-files", color: "text-amber-400" },
+  snapshots: { icon: "camera", color: "text-pink-400" },
+  "active-connections": { icon: "activity", color: "text-emerald-400" },
+};
 
 const props = defineProps<{
   zone: DockZone;
@@ -158,8 +168,13 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
           @dragstart="onDragStart($event, panel.id)"
           @dragend="emit('end-drag')"
         >
-          <span class="flex items-center gap-1 truncate">
-            <GripVertical class="w-3 h-3 opacity-60" />
+          <span class="flex items-center gap-1.5 truncate">
+            <GripVertical class="w-3 h-3 opacity-60 flex-shrink-0" />
+            <AppIcon
+              :name="PANEL_ICON_META[panel.id].icon"
+              size-class="w-3.5 h-3.5 flex-shrink-0"
+              :class="PANEL_ICON_META[panel.id].color"
+            />
             <span class="truncate">{{ panel.title }}</span>
           </span>
           <div class="flex items-center gap-0.5" @mousedown.stop>
