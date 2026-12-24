@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  KeyRound,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -45,7 +46,7 @@ const pageIndex = ref(0);
 const pageSize = ref(50);
 const rowsPage = ref<TableRowsPage | null>(null);
 const columns = ref<TableColumnInfo[]>([]);
-const ddl = ref("");
+let loadSeq = 0;
 
 // Inline editing state
 const txMode = ref<"auto" | "manual">("auto");
@@ -80,10 +81,11 @@ function clearStaged() {
 }
 
 async function loadData() {
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = null;
   try {
-    const [page, cols, ddlRes] = await Promise.all([
+    const [page, cols] = await Promise.all([
       api.fetchTableRows(
         props.connectionId,
         props.tableName,
@@ -94,16 +96,19 @@ async function loadData() {
         orderBy.value,
       ),
       api.listColumns(props.connectionId, props.tableName, props.database),
-      api.getDdl(props.connectionId, props.tableName, props.database),
     ]);
+    if (seq !== loadSeq) return;
     rowsPage.value = page;
     columns.value = cols;
-    ddl.value = ddlRes.ddl;
     clearStaged();
   } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err);
+    if (seq === loadSeq) {
+      error.value = err instanceof Error ? err.message : String(err);
+    }
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) {
+      loading.value = false;
+    }
   }
 }
 

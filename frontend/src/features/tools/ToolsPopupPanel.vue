@@ -205,11 +205,7 @@ const execModeOptions: SelectOption<ExecutionMode>[] = [
   { value: "realtime", label: "Real-time (Wait for Result)" },
 ];
 
-const scheduleOptions: SelectOption<"manual" | "interval" | "startup">[] = [
-  { value: "manual", label: "Manual Only" },
-  { value: "interval", label: "Every N Minutes" },
-  { value: "startup", label: "On App Startup" },
-];
+const hydrating = ref(false);
 
 const srcDbOptions = computed<SelectOption<string>[]>(() => srcDbs.value.map((d) => ({ value: d, label: d })));
 const tgtDbOptions = computed<SelectOption<string>[]>(() => tgtDbs.value.map((d) => ({ value: d, label: d })));
@@ -300,7 +296,7 @@ watch(
       dumpConfig.value.connectionId = props.initialConnectionId || sqlConnections.value[0]?.id || "";
     }
     if (props.draftJob) {
-      applyConfigToEditor(props.draftJob.kind, props.draftJob.config);
+      void applyConfigToEditor(props.draftJob.kind, props.draftJob.config);
       editingTaskId.value = null;
       taskName.value = props.draftJob.title;
       taskDesc.value = "";
@@ -312,12 +308,15 @@ watch(
 );
 
 watch(srcConnId, () => {
+  if (hydrating.value) return;
   void loadSrcDatabases();
 });
 watch([srcConnId, srcDb], () => {
+  if (hydrating.value) return;
   void loadSrcTables();
 });
 watch(tgtConnId, () => {
+  if (hydrating.value) return;
   void loadTgtDatabases();
 });
 
@@ -511,27 +510,41 @@ async function saveCurrentAsTask() {
   }
 }
 
-function applyConfigToEditor(kind: TaskKind, c: Record<string, unknown>) {
-  activeTool.value = kind;
-  if (c.sourceConnectionId) srcConnId.value = String(c.sourceConnectionId);
-  if (c.connectionId) srcConnId.value = String(c.connectionId);
-  if (c.targetConnectionId) tgtConnId.value = String(c.targetConnectionId);
-  if (c.sourceDatabase) srcDb.value = String(c.sourceDatabase);
-  if (c.targetDatabase) tgtDb.value = String(c.targetDatabase);
-  if (c.strategy) transferStrategy.value = String(c.strategy) as TransferStrategy;
-  if (c.batchSize) batchSize.value = Number(c.batchSize);
-  if (Array.isArray(c.tables)) selectedTables.value = c.tables.map(String);
-  if (c.outputPath && kind === "export") exportOutputPath.value = String(c.outputPath);
-  if (c.format && kind === "export") exportFormat.value = String(c.format) as "csv" | "json" | "xlsx" | "sql";
-  if (kind === "import") {
-    if (c.filePath) importFilePath.value = String(c.filePath);
-    if (c.targetTable) importTargetTable.value = String(c.targetTable);
-  }
-  if (kind === "backup") {
-    backupConfig.value = { ...backupConfig.value, ...(c as Partial<BackupDumpConfig>) };
-  }
-  if (kind === "dump") {
-    dumpConfig.value = { ...dumpConfig.value, ...(c as Partial<BackupDumpConfig>) };
+async function applyConfigToEditor(kind: TaskKind, c: Record<string, unknown>) {
+  hydrating.value = true;
+  try {
+    activeTool.value = kind;
+    const nextSrc = c.sourceConnectionId ? String(c.sourceConnectionId) : c.connectionId ? String(c.connectionId) : "";
+    if (nextSrc) {
+      srcConnId.value = nextSrc;
+      await loadSrcDatabases();
+    }
+    if (c.targetConnectionId) {
+      tgtConnId.value = String(c.targetConnectionId);
+      await loadTgtDatabases();
+    }
+    if (c.sourceDatabase) {
+      srcDb.value = String(c.sourceDatabase);
+      await loadSrcTables();
+    }
+    if (c.targetDatabase) tgtDb.value = String(c.targetDatabase);
+    if (c.strategy) transferStrategy.value = String(c.strategy) as TransferStrategy;
+    if (c.batchSize) batchSize.value = Number(c.batchSize);
+    if (Array.isArray(c.tables)) selectedTables.value = c.tables.map(String);
+    if (c.outputPath && kind === "export") exportOutputPath.value = String(c.outputPath);
+    if (c.format && kind === "export") exportFormat.value = String(c.format) as "csv" | "json" | "xlsx" | "sql";
+    if (kind === "import") {
+      if (c.filePath) importFilePath.value = String(c.filePath);
+      if (c.targetTable) importTargetTable.value = String(c.targetTable);
+    }
+    if (kind === "backup") {
+      backupConfig.value = { ...backupConfig.value, ...(c as Partial<BackupDumpConfig>) };
+    }
+    if (kind === "dump") {
+      dumpConfig.value = { ...dumpConfig.value, ...(c as Partial<BackupDumpConfig>) };
+    }
+  } finally {
+    hydrating.value = false;
   }
 }
 
@@ -541,7 +554,7 @@ function loadTaskIntoEditor(task: SavedTask) {
   taskDesc.value = task.description;
   execMode.value = task.executionMode;
   taskAutoExecute.value = { ...defaultSchedule(), ...task.autoExecute };
-  applyConfigToEditor(task.kind, task.config || {});
+  void applyConfigToEditor(task.kind, task.config || {});
   saveTaskOpen.value = true;
   mainTab.value = "tools";
 }
@@ -573,20 +586,30 @@ async function runSavedTask(task: SavedTask, mode: ExecutionMode, allowDestructi
 }
 
 async function duplicateSavedTask(task: SavedTask) {
-  await api.createTask({
-    name: `${task.name} (Copy)`,
-    kind: task.kind,
-    description: task.description,
-    config: task.config,
-    executionMode: task.executionMode,
-    autoExecute: { ...task.autoExecute, enabled: false },
-  });
-  await refreshTasksAndLists();
+  errorMsg.value = null;
+  try {
+    await api.createTask({
+      name: `${task.name} (Copy)`,
+      kind: task.kind,
+      description: task.description,
+      config: task.config,
+      executionMode: task.executionMode,
+      autoExecute: { ...task.autoExecute, enabled: false },
+    });
+    await refreshTasksAndLists();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
+  }
 }
 
 async function removeSavedTask(id: string) {
-  await api.deleteTask(id);
-  await refreshTasksAndLists();
+  errorMsg.value = null;
+  try {
+    await api.deleteTask(id);
+    await refreshTasksAndLists();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
+  }
 }
 
 // Task List builders
@@ -686,8 +709,13 @@ async function runList(tl: TaskList, mode: ExecutionMode, allowDestructive = fal
 }
 
 async function removeTaskList(id: string) {
-  await api.deleteTaskList(id);
-  await refreshTasksAndLists();
+  errorMsg.value = null;
+  try {
+    await api.deleteTaskList(id);
+    await refreshTasksAndLists();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
+  }
 }
 
 function taskTitle(taskId: string): string {

@@ -1078,6 +1078,7 @@ onBeforeUnmount(() => {
 
               <QueryTabView
                 v-else
+                :key="activeTab.id"
                 :tab="activeTab"
                 :active-connection-id="activeConnectionId"
                 :active-connection="activeConnection"

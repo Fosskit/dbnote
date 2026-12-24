@@ -49,15 +49,20 @@ function handleGlobalKeyDown(ev: KeyboardEvent) {
   }
 }
 
+function handleGlobalScroll() {
+  if (props.open) emit("close");
+}
+
 onMounted(() => {
   window.addEventListener("mousedown", handleGlobalMouseDown, true);
   window.addEventListener("keydown", handleGlobalKeyDown, true);
-  window.addEventListener("scroll", () => emit("close"), true);
+  window.addEventListener("scroll", handleGlobalScroll, true);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("mousedown", handleGlobalMouseDown, true);
   window.removeEventListener("keydown", handleGlobalKeyDown, true);
+  window.removeEventListener("scroll", handleGlobalScroll, true);
 });
 </script>
 
