@@ -411,21 +411,44 @@ def _is_schedule_due(cfg: Any, last_run_at: str | None, now_local: dt.datetime, 
     return False
 
 
+_running_scheduled: set[str] = set()
+
+
+async def _run_scheduled_item(key: str, coro_factory) -> None:
+    if key in _running_scheduled:
+        return
+    _running_scheduled.add(key)
+    try:
+        await coro_factory()
+    except Exception:
+        pass
+    finally:
+        _running_scheduled.discard(key)
+
+
 async def _auto_execute_loop() -> None:
     # Run startup-enabled tasks/task-lists once after a short delay
     await asyncio.sleep(3)
     for task in _task_store.list_tasks():
         if task.auto_execute.enabled and task.auto_execute.schedule_type == "startup":
-            try:
-                await execute_saved_task(task, _require_conn, _job_manager, _task_store, allow_destructive=False)
-            except Exception:
-                pass
+            asyncio.create_task(
+                _run_scheduled_item(
+                    f"task:{task.id}",
+                    lambda t=task: execute_saved_task(
+                        t, _require_conn, _job_manager, _task_store, allow_destructive=False
+                    ),
+                )
+            )
     for tl in _task_store.list_task_lists():
         if tl.auto_execute.enabled and tl.auto_execute.schedule_type == "startup":
-            try:
-                await execute_task_list(tl, _require_conn, _job_manager, _task_store, allow_destructive=False)
-            except Exception:
-                pass
+            asyncio.create_task(
+                _run_scheduled_item(
+                    f"list:{tl.id}",
+                    lambda l=tl: execute_task_list(
+                        l, _require_conn, _job_manager, _task_store, allow_destructive=False
+                    ),
+                )
+            )
 
     # Periodic schedule check (every 20s so minute-precision cron/calendar schedules never miss)
     while True:
@@ -434,15 +457,23 @@ async def _auto_execute_loop() -> None:
         now_local = dt.datetime.now().astimezone()
         for task in _task_store.list_tasks():
             if _is_schedule_due(task.auto_execute, task.last_run_at, now_local, now_utc):
-                try:
-                    await execute_saved_task(task, _require_conn, _job_manager, _task_store, allow_destructive=False)
-                except Exception:
-                    pass
+                asyncio.create_task(
+                    _run_scheduled_item(
+                        f"task:{task.id}",
+                        lambda t=task: execute_saved_task(
+                            t, _require_conn, _job_manager, _task_store, allow_destructive=False
+                        ),
+                    )
+                )
         for tl in _task_store.list_task_lists():
             if _is_schedule_due(tl.auto_execute, tl.last_run_at, now_local, now_utc):
-                try:
-                    await execute_task_list(tl, _require_conn, _job_manager, _task_store, allow_destructive=False)
-                except Exception:
-                    pass
+                asyncio.create_task(
+                    _run_scheduled_item(
+                        f"list:{tl.id}",
+                        lambda l=tl: execute_task_list(
+                            l, _require_conn, _job_manager, _task_store, allow_destructive=False
+                        ),
+                    )
+                )
 
 
