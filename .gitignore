@@ -4,6 +4,8 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 dist/
+dist-installers/
+dist_*/
 build/
 
 # Node / Frontend

@@ -811,7 +811,7 @@ onBeforeUnmount(() => {
         <img src="/logo.png" alt="DBNote" class="w-5 h-5 rounded object-contain" />
         <span class="text-xs font-semibold tracking-tight">DBNote</span>
         <span class="text-[10px] font-mono px-1.5 py-0.5 rounded dbn-elevated border dbn-border dbn-muted">
-          v{{ systemInfo?.version || "0.2.0-beta.2" }}
+          v{{ systemInfo?.version || "0.2.0-beta.3" }}
         </span>
       </div>
 
@@ -1309,7 +1309,7 @@ onBeforeUnmount(() => {
           title="Check for Updates &amp; App Info"
           @click="updateDialogOpen = true"
         >
-          <span>DBNote v{{ systemInfo?.version || "0.2.0-beta.2" }}</span>
+          <span>DBNote v{{ systemInfo?.version || "0.2.0-beta.3" }}</span>
           <span
             v-if="availableUpdate?.updateAvailable"
             class="px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-400 text-[10px] font-sans font-medium"

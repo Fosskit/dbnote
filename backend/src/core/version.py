@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "DBNote"
-APP_VERSION = "0.2.0-beta.2"
+APP_VERSION = "0.2.0-beta.3"
 GITHUB_REPO = "Fosskit/dbnote"
 
 

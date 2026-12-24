@@ -195,12 +195,38 @@ def apply_downloaded_update(installer_path: Path) -> dict[str, Any]:
         raise FileNotFoundError(f"Installer not found: {installer_path}")
 
     if sys.platform == "win32":
-        subprocess.Popen(
-            [str(installer_path), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"],
-            close_fds=True,
+        inst_esc = str(installer_path).replace("'", "''")
+        log_file = str(Path(tempfile.gettempdir()) / f"{APP_NAME}-update.log").replace("'", "''")
+        args_list = [
+            "'/SP-'",
+            "'/SILENT'",
+            "'/NORESTART'",
+            "'/FORCECLOSEAPPLICATIONS'",
+            f"'/LOG={log_file}'",
+        ]
+        relaunch_cmd = ""
+        if is_frozen():
+            exe_dir = str(Path(sys.executable).parent).replace("'", "''")
+            app_exe = str(sys.executable).replace("'", "''")
+            args_list.append(f"'/DIR={exe_dir}'")
+            relaunch_cmd = f"if ($p.ExitCode -eq 0 -and (Test-Path '{app_exe}')) {{ Start-Process -FilePath '{app_exe}' }}"
+        ps_script = (
+            "Start-Sleep -Milliseconds 1200; "
+            f"$p = Start-Process -FilePath '{inst_esc}' -ArgumentList {','.join(args_list)} -Wait -PassThru; "
+            f"{relaunch_cmd}"
         )
-        threading.Timer(0.5, lambda: os._exit(0)).start()
-        return {"ok": True, "action": "launching_installer", "message": "Launching silent installer and restarting..."}
+        flags = (
+            getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        )
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", ps_script],
+            close_fds=True,
+            creationflags=flags,
+        )
+        threading.Timer(0.2, lambda: os._exit(0)).start()
+        return {"ok": True, "action": "launching_installer", "message": "Closing DBNote, installing update, and restarting..."}
 
     if sys.platform == "darwin":
         subprocess.Popen(["open", str(installer_path)], close_fds=True)

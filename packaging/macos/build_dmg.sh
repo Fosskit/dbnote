@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-0.2.0-beta.2}"
+VERSION="${1:-0.2.0-beta.3}"
 mkdir -p dist-installers
 
 # PyInstaller produces dist/DBNote.app (when --windowed on macOS) or dist/DBNote
