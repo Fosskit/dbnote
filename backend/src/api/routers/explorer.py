@@ -172,6 +172,11 @@ async def alter_table_endpoint(
         raise HTTPException(status_code=404, detail="Connection not found")
     if conn.read_only:
         raise HTTPException(status_code=403, detail="Connection is read-only; altering tables is blocked.")
+    if conn.environment == "prod" and not req.allow_destructive:
+        raise HTTPException(
+            status_code=403,
+            detail="Altering tables on a Production connection requires explicit confirmation.",
+        )
     sql = await with_driver(conn, lambda drv: drv.alter_table(table_name, req), operation="alter")
     return {"ok": True, "sql": sql}
 

@@ -546,12 +546,12 @@ function loadTaskIntoEditor(task: SavedTask) {
   mainTab.value = "tools";
 }
 
-async function runSavedTask(task: SavedTask, mode: ExecutionMode) {
+async function runSavedTask(task: SavedTask, mode: ExecutionMode, allowDestructive = false) {
   errorMsg.value = null;
   runResult.value = null;
   running.value = true;
   try {
-    const res = await api.runTask(task.id, { mode, allowDestructive: true });
+    const res = await api.runTask(task.id, { mode, allowDestructive });
     runResult.value = res;
     if (mode === "background") {
       emit("job-started", res.jobId);
@@ -559,7 +559,14 @@ async function runSavedTask(task: SavedTask, mode: ExecutionMode) {
     }
     await refreshTasksAndLists();
   } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : String(err);
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!allowDestructive && msg.toLowerCase().includes("production")) {
+      if (window.confirm(`${msg}\n\nRun this Production task anyway?`)) {
+        running.value = false;
+        return runSavedTask(task, mode, true);
+      }
+    }
+    errorMsg.value = msg;
   } finally {
     running.value = false;
   }
@@ -652,12 +659,12 @@ async function saveTaskList() {
   await refreshTasksAndLists();
 }
 
-async function runList(tl: TaskList, mode: ExecutionMode) {
+async function runList(tl: TaskList, mode: ExecutionMode, allowDestructive = false) {
   errorMsg.value = null;
   runResult.value = null;
   running.value = true;
   try {
-    const res = await api.runTaskList(tl.id, { mode, allowDestructive: true });
+    const res = await api.runTaskList(tl.id, { mode, allowDestructive });
     runResult.value = res;
     if (mode === "background") {
       emit("job-started", res.jobId);
@@ -665,7 +672,14 @@ async function runList(tl: TaskList, mode: ExecutionMode) {
     }
     await refreshTasksAndLists();
   } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : String(err);
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!allowDestructive && msg.toLowerCase().includes("production")) {
+      if (window.confirm(`${msg}\n\nRun this Production task list anyway?`)) {
+        running.value = false;
+        return runList(tl, mode, true);
+      }
+    }
+    errorMsg.value = msg;
   } finally {
     running.value = false;
   }

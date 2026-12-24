@@ -183,6 +183,7 @@ class TableAlterRequest(CamelModel):
     ref_column: str | None = None
     on_delete: str | None = None
     trigger_name: str | None = None
+    allow_destructive: bool = False
 
 
 class TableRowsPage(CamelModel):

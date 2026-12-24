@@ -1041,6 +1041,8 @@ onBeforeUnmount(() => {
                 v-else-if="activeTab.kind === 'table-details' && activeTab.tableName"
                 :key="activeTab.id"
                 :connection-id="activeTab.connectionId"
+                :connection-name="connections.find((c) => c.id === activeTab.connectionId)?.name"
+                :environment="connections.find((c) => c.id === activeTab.connectionId)?.environment"
                 :database="activeTab.database"
                 :table-name="activeTab.tableName"
                 :initial-sub-tab="activeTab.tableDetailSubTab"

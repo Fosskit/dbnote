@@ -153,6 +153,7 @@ export interface TableAlterRequest {
   indexName?: string | null;
   indexColumns?: string[];
   unique?: boolean;
+  allowDestructive?: boolean;
   fkName?: string | null;
   fkColumn?: string | null;
   refTable?: string | null;

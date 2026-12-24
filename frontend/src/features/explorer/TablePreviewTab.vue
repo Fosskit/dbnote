@@ -142,6 +142,11 @@ async function commitCellEdit() {
   if (String(original ?? "") === String(nextVal ?? "")) return;
 
   if (txMode.value === "auto") {
+    if (props.environment === "prod") {
+      stagedEdits[`${rowIdx}:${colIdx}`] = nextVal;
+      await commitAllChanges();
+      return;
+    }
     const colName = rowsPage.value.columns[colIdx];
     const where = rowWhereKey(rowsPage.value.rows[rowIdx]);
     saving.value = true;

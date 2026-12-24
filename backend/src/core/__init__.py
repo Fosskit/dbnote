@@ -406,6 +406,6 @@ class QueryService:
             raise ValueError(f"Connection not found: {connection_id}")
         if conn.read_only:
             raise PermissionError("Connection is read-only; table edits are blocked.")
-        if conn.environment == "prod" and req.deletes and not req.allow_destructive:
-            raise PermissionError("Deleting rows on prod connection requires explicit confirmation.")
+        if conn.environment == "prod" and (req.inserts or req.updates or req.deletes) and not req.allow_destructive:
+            raise PermissionError("Mutating rows on prod connection requires explicit confirmation.")
         return await with_driver(conn, lambda drv: drv.apply_table_changes(table_name, req))

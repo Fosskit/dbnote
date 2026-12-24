@@ -98,6 +98,7 @@ async function runAlter(payload: Parameters<typeof api.alterTable>[2], skipProdP
     const res = await api.alterTable(props.connectionId, props.tableName, {
       ...payload,
       database: props.database,
+      allowDestructive: skipProdPrompt || undefined,
     });
     lastSql.value = res.sql;
     await loadDetails();
