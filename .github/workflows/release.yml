@@ -62,7 +62,7 @@ jobs:
         if: matrix.platform == 'windows'
         run: |
           choco install innosetup -y
-          "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion="${{ steps.ver.outputs.VERSION }}" packaging\windows\dbnote.iss
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=${{ steps.ver.outputs.VERSION }}" packaging\windows\dbnote.iss
 
       - name: Build macOS DMG
         if: matrix.platform == 'macos'
