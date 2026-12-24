@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { ArrowDown, ArrowUp, Camera, ChevronLeft, ChevronRight, Database, Maximize2, Play, Square, Trash2 } from "lucide-vue-next";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import ProdConfirmDialog from "@/features/connections/ProdConfirmDialog.vue";
@@ -133,6 +133,12 @@ async function cancelBlock() {
     await api.cancelQuery(qid).catch(() => undefined);
   }
 }
+
+onBeforeUnmount(() => {
+  if (running.value) {
+    void cancelBlock();
+  }
+});
 
 async function saveSnapshot() {
   if (!liveResult.value) return;
@@ -308,7 +314,7 @@ if (props.block.snapshot) {
               type="button"
               class="px-2 py-0.5 rounded"
               :class="activeSource === 'live' ? 'dbn-accent-btn' : 'dbn-muted'"
-              @click="viewSource = 'live'"
+              @click="viewSource = 'live'; pageIndex = 0"
             >
               Live ({{ liveResult.rows.length }})
             </button>

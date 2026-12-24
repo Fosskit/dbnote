@@ -543,6 +543,13 @@ function openSqlFileTab(payload: { path: string; content: string }) {
 
 function closeTab(id: string) {
   const idx = tabs.value.findIndex((t) => t.id === id);
+  const closing = idx >= 0 ? tabs.value[idx] : null;
+  if (closing?.running) {
+    closing.abortController?.abort();
+    if (closing.activeQueryId) {
+      void api.cancelQuery(closing.activeQueryId).catch(() => undefined);
+    }
+  }
   tabs.value = tabs.value.filter((t) => t.id !== id);
   if (activeTabId.value === id) {
     activeTabId.value = tabs.value[Math.max(0, idx - 1)]?.id ?? null;

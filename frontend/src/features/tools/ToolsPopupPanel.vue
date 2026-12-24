@@ -456,8 +456,11 @@ async function runActiveTool() {
         config: buildCurrentConfig(),
         executionMode: execMode.value,
       });
-      res = await api.runTask(created.id, { mode: execMode.value, allowDestructive: allowProdDestructive.value });
-      await api.deleteTask(created.id);
+      try {
+        res = await api.runTask(created.id, { mode: execMode.value, allowDestructive: allowProdDestructive.value });
+      } finally {
+        await api.deleteTask(created.id).catch(() => undefined);
+      }
     }
     runResult.value = res;
     if (execMode.value === "background") {
@@ -598,6 +601,17 @@ async function runSavedTask(task: SavedTask, mode: ExecutionMode, allowDestructi
   } finally {
     running.value = false;
   }
+}
+
+function formatScheduleBadge(cfg: AutoExecuteConfig): string {
+  const pad = (n?: number) => String(n ?? 0).padStart(2, "0");
+  if (cfg.scheduleType === "startup") return "Startup";
+  if (cfg.scheduleType === "interval") return `Every ${cfg.intervalMinutes}m`;
+  if (cfg.scheduleType === "daily") return `Daily ${pad(cfg.hour)}:${pad(cfg.minute)}`;
+  if (cfg.scheduleType === "weekly") return `Weekly ${pad(cfg.hour)}:${pad(cfg.minute)}`;
+  if (cfg.scheduleType === "monthly") return `Monthly ${pad(cfg.hour)}:${pad(cfg.minute)}`;
+  if (cfg.scheduleType === "cron") return `Cron: ${cfg.cronExpression || "* * * * *"}`;
+  return cfg.scheduleType;
 }
 
 async function duplicateSavedTask(task: SavedTask) {
@@ -1058,7 +1072,7 @@ function taskTitle(taskId: string): string {
               <span class="font-semibold truncate">{{ task.name }}</span>
               <span v-if="task.autoExecute.enabled" class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400 text-[10px] inline-flex items-center gap-1">
                 <Clock class="w-2.5 h-2.5" />
-                {{ task.autoExecute.scheduleType === 'startup' ? 'Startup' : `Every ${task.autoExecute.intervalMinutes}m` }}
+                {{ formatScheduleBadge(task.autoExecute) }}
               </span>
               <span
                 v-if="task.lastStatus"
