@@ -495,6 +495,7 @@ class RowsTransferRequest(CamelModel):
     batch_size: int = 500
     columns: list[str]
     rows: list[list[Any]]
+    allow_destructive: bool = False
     new_columns: list[ExcelNewColumnSpec] = []
     mappings: list[ExcelColumnMapping] = []
 

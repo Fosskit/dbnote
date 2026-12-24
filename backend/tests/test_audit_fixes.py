@@ -155,7 +155,7 @@ async def test_export_sql_query_and_saved_import_and_transfer(tmp_path: Path) ->
     )
     assert inserted == 2
 
-    # Append into existing table (verifies ExcelColumnMapping.source_name fix)
+    # Append/truncate_insert into existing table (verifies ExcelColumnMapping.source_name fix)
     appended, _ = await stream_transfer_table(
         source_config=src_conn,
         source_table="items",
@@ -163,7 +163,7 @@ async def test_export_sql_query_and_saved_import_and_transfer(tmp_path: Path) ->
         target_config=tgt_conn,
         target_table="items_copy",
         target_database=None,
-        strategy="append",
+        strategy="truncate_insert",
     )
     assert appended == 2
 
