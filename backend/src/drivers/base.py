@@ -306,7 +306,7 @@ async def stream_transfer_table(
                                 data_type = cm.data_type
                             else:
                                 sample = [r[c_idx] if c_idx < len(r) else None for r in batch[:200]]
-                                data_type = infer_column_type(sample, target_config.driver)
+                                data_type, _ = infer_column_type(sample, target_config.driver)
                             eff_new_cols.append(
                                 ExcelNewColumnSpec(
                                     source_index=c_idx,

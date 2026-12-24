@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import csv
 import datetime as dt
 import gzip
@@ -13,7 +14,8 @@ from typing import Any, Callable
 from core.jobs import JobManager
 from core.tasks import TaskStore
 from drivers import stream_transfer_table, with_driver
-from formats.excel_import import infer_column_type, read_excel_rows_for_import, sanitize_sql_identifier
+from formats.excel_import import preview_excel, read_excel_rows_for_import
+from sql import classify_sql_risk
 from models import (
     BackupDatabaseTarget,
     BackupToolRequest,
@@ -35,7 +37,7 @@ def _quote_ident(name: str, driver: str) -> str:
     return f'"{name.replace(chr(34), chr(34) * 2)}"'
 
 
-def _sql_literal(val: Any, *, hex_blob: bool = True) -> str:
+def _sql_literal(val: Any, *, hex_blob: bool = True, driver: str = "mysql") -> str:
     if val is None:
         return "NULL"
     if isinstance(val, bool):
@@ -47,8 +49,14 @@ def _sql_literal(val: Any, *, hex_blob: bool = True) -> str:
     if isinstance(val, (bytes, bytearray)):
         if hex_blob:
             return "0x" + bytes(val).hex()
-        return "'" + bytes(val).decode("utf-8", errors="replace").replace("\\", "\\\\").replace("'", "''") + "'"
-    s = str(val).replace("\\", "\\\\").replace("'", "''")
+        decoded = bytes(val).decode("utf-8", errors="replace")
+        if driver in ("mysql", "mariadb"):
+            decoded = decoded.replace("\\", "\\\\")
+        return "'" + decoded.replace("'", "''") + "'"
+    s = str(val)
+    if driver in ("mysql", "mariadb"):
+        s = s.replace("\\", "\\\\")
+    s = s.replace("'", "''")
     return f"'{s}'"
 
 
@@ -78,7 +86,7 @@ def _build_insert_batches(
     for i in range(0, len(rows), step):
         chunk = rows[i : i + step]
         vals = ",\n  ".join(
-            "(" + ", ".join(_sql_literal(v, hex_blob=hex_blob) for v in row) + ")" for row in chunk
+            "(" + ", ".join(_sql_literal(v, hex_blob=hex_blob, driver=driver) for v in row) + ")" for row in chunk
         )
         stmts.append(f"{verb} {qtbl}{cols_clause} VALUES\n  {vals};")
     return stmts
@@ -215,13 +223,16 @@ async def run_export_tool(
     details: list[str] = []
     try:
         if req.sql and req.sql.strip():
-            res = await with_driver(
+            risk = classify_sql_risk(req.sql, conn.driver)
+            if conn.read_only and risk != "read":
+                raise PermissionError("Connection is read-only; write/destructive SQL is blocked.")
+            if conn.environment == "prod" and risk == "destructive":
+                raise PermissionError("Destructive SQL on prod connection cannot be exported directly.")
+            cols, rows, _, _ = await with_driver(
                 eff_conn,
-                lambda drv: drv.execute_query(req.sql or "", database=req.database, allow_destructive=False),
+                lambda drv: drv.execute(req.sql or ""),
                 operation="export_query",
             )
-            cols = res.columns
-            rows = res.rows
             total_rows = len(rows)
             if req.format == "csv":
                 _write_csv(out_path, cols, rows, req.include_headers)
@@ -753,21 +764,32 @@ async def run_saved_import_config(
         job_id = job.id
 
     try:
-        cols, rows = read_excel_rows_for_import(Path(file_path).read_bytes(), Path(file_path).name, sheet_name=sheet_name)
+        b64 = base64.b64encode(Path(file_path).read_bytes()).decode("ascii")
+        preview = preview_excel(b64, sheet_name=sheet_name, has_header=True, driver=conn.driver)
+        indices = list(range(len(preview.columns)))
+        rows = read_excel_rows_for_import(
+            content_base64=b64,
+            sheet_name=preview.active_sheet,
+            has_header=True,
+            source_indices=indices,
+        )
         new_cols = [
             ExcelNewColumnSpec(
-                source_index=i,
-                source_name=c,
-                target_name=sanitize_sql_identifier(c, fallback=f"col_{i + 1}"),
-                data_type=infer_column_type([r[i] if i < len(r) else None for r in rows[:200]], conn.driver),
-                nullable=True,
+                source_index=col.source_index,
+                source_name=col.source_name,
+                target_name=col.target_name,
+                data_type=col.inferred_type,
+                nullable=col.nullable,
                 primary_key=False,
-                index=False,
+                indexed=False,
                 include=True,
             )
-            for i, c in enumerate(cols)
+            for col in preview.columns
         ]
-        mappings = [ExcelColumnMapping(source_index=i, target_column=c) for i, c in enumerate(cols)]
+        mappings = [
+            ExcelColumnMapping(source_index=col.source_index, target_column=col.target_name)
+            for col in preview.columns
+        ]
         inserted, _ddl = await with_driver(
             eff_conn,
             lambda drv: drv.transfer_tabular(
