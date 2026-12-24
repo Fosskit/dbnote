@@ -9,6 +9,7 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import httpx
 
@@ -18,6 +19,20 @@ from core.version import APP_NAME, APP_VERSION, GITHUB_REPO, get_default_data_di
 UpdateChannel = Literal["beta", "stable"]
 
 _SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
+_ALLOWED_DOWNLOAD_HOSTS = (
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+)
+
+
+def _validate_download_url(download_url: str) -> None:
+    parsed = urlparse(download_url.strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host:
+        raise ValueError("Update download URL must use HTTPS.")
+    if not any(host == h or host.endswith(f".{h}") for h in _ALLOWED_DOWNLOAD_HOSTS):
+        raise ValueError(f"Untrusted update download host: {host}")
 
 
 def parse_semver(ver: str) -> tuple[int, int, int, int, tuple[tuple[int, int | str], ...]]:
@@ -148,6 +163,7 @@ async def download_update_installer(
     expected_sha256: str | None,
     job_manager: JobManager,
 ) -> Path:
+    _validate_download_url(download_url)
     safe_name = Path(asset_name).name or f"{APP_NAME}-update"
     dest = Path(tempfile.gettempdir()) / f"{APP_NAME}-updates" / safe_name
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -191,11 +207,15 @@ async def download_update_installer(
 
 
 def apply_downloaded_update(installer_path: Path) -> dict[str, Any]:
-    if not installer_path.is_file():
-        raise FileNotFoundError(f"Installer not found: {installer_path}")
+    updates_root = (Path(tempfile.gettempdir()) / f"{APP_NAME}-updates").resolve()
+    resolved_inst = installer_path.resolve()
+    if not resolved_inst.is_relative_to(updates_root):
+        raise ValueError("Installer path must be inside the DBNote updates directory.")
+    if not resolved_inst.is_file():
+        raise FileNotFoundError(f"Installer not found: {resolved_inst}")
 
     if sys.platform == "win32":
-        inst_esc = str(installer_path).replace("'", "''")
+        inst_esc = str(resolved_inst).replace("'", "''")
         log_file = str(Path(tempfile.gettempdir()) / f"{APP_NAME}-update.log").replace("'", "''")
         args_list = [
             "'/SP-'",
@@ -229,10 +249,10 @@ def apply_downloaded_update(installer_path: Path) -> dict[str, Any]:
         return {"ok": True, "action": "launching_installer", "message": "Closing DBNote, installing update, and restarting..."}
 
     if sys.platform == "darwin":
-        subprocess.Popen(["open", str(installer_path)], close_fds=True)
+        subprocess.Popen(["open", str(resolved_inst)], close_fds=True)
         return {"ok": True, "action": "opened_dmg", "message": "Opened DMG. Drag DBNote to Applications."}
 
-    if installer_path.name.lower().endswith(".appimage"):
-        installer_path.chmod(0o755)
-    subprocess.Popen(["xdg-open", str(installer_path.parent)], close_fds=True)
-    return {"ok": True, "action": "opened_folder", "message": f"Update saved at {installer_path}"}
+    if resolved_inst.name.lower().endswith(".appimage"):
+        resolved_inst.chmod(0o755)
+    subprocess.Popen(["xdg-open", str(resolved_inst.parent)], close_fds=True)
+    return {"ok": True, "action": "opened_folder", "message": f"Update saved at {resolved_inst}"}
