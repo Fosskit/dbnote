@@ -787,7 +787,11 @@ async def run_saved_import_config(
             for col in preview.columns
         ]
         mappings = [
-            ExcelColumnMapping(source_index=col.source_index, target_column=col.target_name)
+            ExcelColumnMapping(
+                source_index=col.source_index,
+                source_name=col.source_name,
+                target_column=col.target_name,
+            )
             for col in preview.columns
         ]
         inserted, _ddl = await with_driver(
