@@ -4,24 +4,36 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Code2,
-  Columns3,
-  KeyRound,
   Plus,
   RefreshCw,
   RotateCcw,
-  Table2,
   Trash2,
+  X,
 } from "lucide-vue-next";
+import AppIcon from "@/components/ui/AppIcon.vue";
+import ProdConfirmDialog from "@/features/connections/ProdConfirmDialog.vue";
 import { api, type TableColumnInfo, type TableRowsPage, type TableRowUpdate } from "@/lib/api";
+import TableDetailsTab from "@/features/explorer/TableDetailsTab.vue";
 
 const props = defineProps<{
   connectionId: string;
+  connectionName?: string;
+  environment?: "dev" | "staging" | "prod";
   database?: string;
   tableName: string;
+  initialTab?: "data" | "columns" | "indexes" | "fks" | "triggers" | "ddl";
 }>();
 
-const viewTab = ref<"data" | "columns" | "ddl">("data");
+const prodConfirm = ref<{ open: boolean; sql: string; risk: "write" | "destructive" }>({
+  open: false,
+  sql: "",
+  risk: "write",
+});
+
+const viewTab = ref<"data" | "columns" | "indexes" | "fks" | "triggers" | "ddl">(props.initialTab ?? "data");
+watch(() => props.initialTab, (t) => {
+  if (t) viewTab.value = t;
+});
 const loading = ref(false);
 const saving = ref(false);
 const error = ref<string | null>(null);
@@ -170,8 +182,23 @@ function toggleDeleteSelectedRow() {
   if (txMode.value === "auto") txMode.value = "manual";
 }
 
-async function commitAllChanges() {
+async function commitAllChanges(confirmedAllowDestructive = false, skipProdPrompt = false) {
   if (!rowsPage.value || pendingCount.value === 0) return;
+  if (!skipProdPrompt && props.environment === "prod") {
+    const hasDeletes = deletedRowIndices.value.size > 0;
+    const summaryLines = [
+      `Target: ${props.database ? `${props.database}.` : ""}${props.tableName}`,
+      `Inserts: ${insertedRows.value.length}`,
+      `Updates: ${Object.keys(stagedEdits).length}`,
+      `Deletes: ${deletedRowIndices.value.size}`,
+    ];
+    prodConfirm.value = {
+      open: true,
+      sql: summaryLines.join("\n"),
+      risk: hasDeletes ? "destructive" : "write",
+    };
+    return;
+  }
   saving.value = true;
   error.value = null;
   statusMessage.value = null;
@@ -201,6 +228,7 @@ async function commitAllChanges() {
 
     const res = await api.mutateTable(props.connectionId, props.tableName, {
       database: props.database,
+      allowDestructive: confirmedAllowDestructive,
       inserts: insertedRows.value,
       updates,
       deletes,
@@ -237,7 +265,7 @@ onMounted(() => {
           :class="viewTab === 'data' ? 'dbn-accent-btn' : 'dbn-muted'"
           @click="viewTab = 'data'"
         >
-          <Table2 class="w-3.5 h-3.5" /> Data
+          <AppIcon name="table" size-class="w-3.5 h-3.5" /> Data
         </button>
         <button
           type="button"
@@ -245,7 +273,31 @@ onMounted(() => {
           :class="viewTab === 'columns' ? 'dbn-accent-btn' : 'dbn-muted'"
           @click="viewTab = 'columns'"
         >
-          <Columns3 class="w-3.5 h-3.5" /> Columns ({{ columns.length }})
+          <AppIcon name="columns" size-class="w-3.5 h-3.5" /> Columns ({{ columns.length }})
+        </button>
+        <button
+          type="button"
+          class="px-2.5 py-1 rounded inline-flex items-center gap-1"
+          :class="viewTab === 'indexes' ? 'dbn-accent-btn' : 'dbn-muted'"
+          @click="viewTab = 'indexes'"
+        >
+          <AppIcon name="key" size-class="w-3.5 h-3.5" /> Indexes
+        </button>
+        <button
+          type="button"
+          class="px-2.5 py-1 rounded inline-flex items-center gap-1"
+          :class="viewTab === 'fks' ? 'dbn-accent-btn' : 'dbn-muted'"
+          @click="viewTab = 'fks'"
+        >
+          <AppIcon name="link" size-class="w-3.5 h-3.5" /> Foreign Keys
+        </button>
+        <button
+          type="button"
+          class="px-2.5 py-1 rounded inline-flex items-center gap-1"
+          :class="viewTab === 'triggers' ? 'dbn-accent-btn' : 'dbn-muted'"
+          @click="viewTab = 'triggers'"
+        >
+          <AppIcon name="play" size-class="w-3.5 h-3.5" /> Triggers
         </button>
         <button
           type="button"
@@ -253,11 +305,18 @@ onMounted(() => {
           :class="viewTab === 'ddl' ? 'dbn-accent-btn' : 'dbn-muted'"
           @click="viewTab = 'ddl'"
         >
-          <Code2 class="w-3.5 h-3.5" /> DDL
+          <AppIcon name="file" size-class="w-3.5 h-3.5" /> DDL
         </button>
       </div>
 
       <div v-if="viewTab === 'data'" class="flex items-center gap-1.5">
+        <span
+          v-if="environment === 'prod'"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[10px] uppercase tracking-wider"
+          title="Editing PRODUCTION table — commits require confirmation"
+        >
+          <AppIcon name="shield" size-class="w-3 h-3 text-rose-400" /> PROD
+        </span>
         <button
           type="button"
           class="px-2 py-1 rounded border dbn-border text-[11px]"
@@ -286,7 +345,7 @@ onMounted(() => {
           type="button"
           class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1 disabled:opacity-40"
           :disabled="pendingCount === 0 || saving"
-          @click="commitAllChanges"
+          @click="commitAllChanges()"
         >
           <Check class="w-3.5 h-3.5" /> Commit{{ pendingCount > 0 ? ` (${pendingCount})` : "" }}
         </button>
@@ -334,11 +393,23 @@ onMounted(() => {
       </button>
     </div>
 
-    <div v-if="error" class="mx-3 mt-2 rounded border border-red-800 bg-red-950/50 px-3 py-1.5 text-red-300">
-      {{ error }}
+    <div
+      v-if="error"
+      class="flex items-center justify-between gap-2 border-b dbn-alert-error px-3 py-1.5 flex-shrink-0"
+    >
+      <span class="truncate">{{ error }}</span>
+      <button type="button" class="p-0.5 opacity-75 hover:opacity-100" @click="error = null">
+        <X class="w-3.5 h-3.5" />
+      </button>
     </div>
-    <div v-else-if="statusMessage" class="mx-3 mt-2 rounded border border-emerald-800 bg-emerald-950/40 px-3 py-1.5 text-emerald-300">
-      {{ statusMessage }}
+    <div
+      v-else-if="statusMessage"
+      class="flex items-center justify-between gap-2 border-b dbn-alert-success px-3 py-1.5 flex-shrink-0"
+    >
+      <span class="truncate">{{ statusMessage }}</span>
+      <button type="button" class="p-0.5 opacity-75 hover:opacity-100" @click="statusMessage = null">
+        <X class="w-3.5 h-3.5" />
+      </button>
     </div>
 
     <!-- Data Grid -->
@@ -451,29 +522,32 @@ onMounted(() => {
       </div>
     </template>
 
-    <div v-else-if="viewTab === 'columns'" class="flex-1 overflow-auto p-4">
-      <table class="w-full border dbn-border border-collapse">
-        <thead class="dbn-elevated border-b dbn-border">
-          <tr>
-            <th class="px-3 py-1.5 text-left border-r dbn-border">Column</th>
-            <th class="px-3 py-1.5 text-left border-r dbn-border">Type</th>
-            <th class="px-3 py-1.5 text-left border-r dbn-border">Nullable</th>
-            <th class="px-3 py-1.5 text-left border-r dbn-border">PK</th>
-            <th class="px-3 py-1.5 text-left">Default</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="col in columns" :key="col.name" class="border-b dbn-border">
-            <td class="px-3 py-1.5 font-mono border-r dbn-border">{{ col.name }}</td>
-            <td class="px-3 py-1.5 font-mono dbn-muted border-r dbn-border">{{ col.dataType }}</td>
-            <td class="px-3 py-1.5 border-r dbn-border">{{ col.nullable ? "YES" : "NO" }}</td>
-            <td class="px-3 py-1.5 border-r dbn-border">{{ col.primaryKey ? "PK" : "" }}</td>
-            <td class="px-3 py-1.5 font-mono dbn-muted">{{ col.defaultValue ?? "" }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <TableDetailsTab
+      v-else
+      :connection-id="connectionId"
+      :connection-name="connectionName"
+      :environment="environment"
+      :database="database"
+      :table-name="tableName"
+      :initial-sub-tab="viewTab"
+      hide-header
+      class="flex-1 min-h-0"
+      @altered="loadData()"
+    />
 
-    <pre v-else class="flex-1 overflow-auto p-4 font-mono text-xs whitespace-pre-wrap">{{ ddl || "-- No DDL available" }}</pre>
+    <ProdConfirmDialog
+      :open="prodConfirm.open"
+      :connection-name="connectionName || 'Production'"
+      :database="database"
+      :sql="prodConfirm.sql"
+      :risk="prodConfirm.risk"
+      @cancel="prodConfirm.open = false"
+      @confirm="
+        (allowDestr) => {
+          prodConfirm.open = false;
+          void commitAllChanges(allowDestr, true);
+        }
+      "
+    />
   </div>
 </template>

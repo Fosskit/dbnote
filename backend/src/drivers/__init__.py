@@ -2,26 +2,32 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import re
 import shlex
 import threading
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Protocol, TypeVar
+from typing import Any, AsyncIterator, Awaitable, Callable, Protocol, TypeVar
 
 import aiosqlite
 
-from dbnote_drivers.ssh_tunnel import maybe_ssh_tunnel
-from dbnote_types import (
+from drivers.ssh_tunnel import maybe_ssh_tunnel
+from models import (
     ConnectionConfig,
     ConnectionTestResult,
     ExcelColumnMapping,
     ExcelImportRequest,
     ExcelImportResult,
     ExcelNewColumnSpec,
+    TableAlterRequest,
     TableColumnInfo,
+    TableDetails,
+    TableForeignKeyInfo,
+    TableIndexInfo,
     TableMutationRequest,
     TableMutationResult,
     TableRowsPage,
+    TableTriggerInfo,
     TransferStrategy,
 )
 
@@ -282,6 +288,102 @@ class SqliteDriver:
             await conn.commit()
         return TableMutationResult(inserted=inserted, updated=updated, deleted=deleted)
 
+    async def get_table_details(self, table_name: str, database: str | None = None) -> TableDetails:
+        q = _quote_double(table_name)
+        ddl = await self.get_ddl(table_name, database)
+        columns = await self.list_columns(table_name, database)
+        indexes: list[TableIndexInfo] = []
+        fks: list[TableForeignKeyInfo] = []
+        triggers: list[TableTriggerInfo] = []
+        async with aiosqlite.connect(self._path) as conn:
+            cur = await conn.execute(f"PRAGMA index_list({q})")
+            for idx_row in await cur.fetchall():
+                idx_name = str(idx_row[1])
+                is_unique = bool(idx_row[2])
+                origin = str(idx_row[3]) if len(idx_row) > 3 else ""
+                info_cur = await conn.execute(f"PRAGMA index_info({_quote_double(idx_name)})")
+                idx_cols = [str(r[2]) for r in await info_cur.fetchall() if r[2] is not None]
+                indexes.append(
+                    TableIndexInfo(
+                        name=idx_name,
+                        columns=idx_cols,
+                        unique=is_unique,
+                        primary=(origin == "pk"),
+                        index_type="BTREE",
+                    )
+                )
+            fk_cur = await conn.execute(f"PRAGMA foreign_key_list({q})")
+            for fk_row in await fk_cur.fetchall():
+                fks.append(
+                    TableForeignKeyInfo(
+                        name=f"fk_{table_name}_{fk_row[3]}",
+                        column=str(fk_row[3]),
+                        referenced_table=str(fk_row[2]),
+                        referenced_column=str(fk_row[4]),
+                        on_update=str(fk_row[5]) if len(fk_row) > 5 else None,
+                        on_delete=str(fk_row[6]) if len(fk_row) > 6 else None,
+                    )
+                )
+            trg_cur = await conn.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+                (table_name,),
+            )
+            for t_row in await trg_cur.fetchall():
+                sql_txt = str(t_row[1] or "")
+                upper = sql_txt.upper()
+                timing = "BEFORE" if "BEFORE " in upper else "INSTEAD OF" if "INSTEAD OF " in upper else "AFTER"
+                event = "INSERT" if " INSERT " in upper else "UPDATE" if " UPDATE " in upper else "DELETE" if " DELETE " in upper else ""
+                triggers.append(TableTriggerInfo(name=str(t_row[0]), timing=timing, event=event, statement=sql_txt))
+
+        return TableDetails(
+            table_name=table_name,
+            database=database or "main",
+            ddl=ddl,
+            columns=columns,
+            indexes=indexes,
+            foreign_keys=fks,
+            triggers=triggers,
+        )
+
+    async def alter_table(self, table_name: str, req: TableAlterRequest) -> str:
+        q = _quote_double(table_name)
+        sql = ""
+        if req.action == "add_column":
+            if not req.column_name or not req.data_type:
+                raise ValueError("Column name and data type are required.")
+            null_sql = "" if req.nullable else " NOT NULL"
+            default_sql = f" DEFAULT {req.default_value}" if req.default_value else ""
+            sql = f"ALTER TABLE {q} ADD COLUMN {_quote_double(req.column_name)} {req.data_type}{null_sql}{default_sql}"
+        elif req.action == "drop_column":
+            if not req.column_name:
+                raise ValueError("Column name is required.")
+            sql = f"ALTER TABLE {q} DROP COLUMN {_quote_double(req.column_name)}"
+        elif req.action == "modify_column":
+            if not req.column_name or not req.new_column_name:
+                raise ValueError("Column name and new name are required.")
+            sql = f"ALTER TABLE {q} RENAME COLUMN {_quote_double(req.column_name)} TO {_quote_double(req.new_column_name)}"
+        elif req.action == "add_index":
+            if not req.index_name or not req.index_columns:
+                raise ValueError("Index name and columns are required.")
+            unique_kw = "UNIQUE " if req.unique else ""
+            cols = ", ".join(_quote_double(c) for c in req.index_columns)
+            sql = f"CREATE {unique_kw}INDEX {_quote_double(req.index_name)} ON {q} ({cols})"
+        elif req.action == "drop_index":
+            if not req.index_name:
+                raise ValueError("Index name is required.")
+            sql = f"DROP INDEX IF EXISTS {_quote_double(req.index_name)}"
+        elif req.action == "drop_trigger":
+            if not req.trigger_name:
+                raise ValueError("Trigger name is required.")
+            sql = f"DROP TRIGGER IF EXISTS {_quote_double(req.trigger_name)}"
+        else:
+            raise NotImplementedError(f"Action '{req.action}' is not supported on SQLite.")
+
+        async with aiosqlite.connect(self._path) as conn:
+            await conn.execute(sql)
+            await conn.commit()
+        return sql
+
     async def fetch_all_rows_for_transfer(
         self, table_name: str, database: str | None = None
     ) -> tuple[list[str], list[list[Any]]]:
@@ -291,6 +393,55 @@ class SqliteDriver:
             cols = [d[0] for d in (cursor.description or [])]
             rows = [list(r) for r in await cursor.fetchall()]
             return cols, rows
+
+    async def stream_table_batches(
+        self, table_name: str, database: str | None = None, batch_size: int = 500
+    ) -> AsyncIterator[tuple[int, list[str], list[list[Any]]]]:
+        q = _quote_double(table_name)
+        step = max(50, min(batch_size, 50000))
+        async with aiosqlite.connect(self._path) as conn:
+            cnt_cur = await conn.execute(f"SELECT COUNT(*) FROM {q}")
+            cnt_row = await cnt_cur.fetchone()
+            total_rows = int(cnt_row[0]) if cnt_row and cnt_row[0] is not None else 0
+            cursor = await conn.execute(f"SELECT * FROM {q}")
+            cols = [d[0] for d in (cursor.description or [])]
+            emitted = False
+            while True:
+                batch = await cursor.fetchmany(step)
+                if not batch:
+                    break
+                emitted = True
+                yield total_rows, cols, [list(r) for r in batch]
+            if not emitted:
+                yield total_rows, cols, []
+
+    def create_batch_writer(
+        self,
+        *,
+        table_name: str,
+        database: str | None,
+        strategy: TransferStrategy,
+        auto_id_pk: bool,
+        new_columns: list[ExcelNewColumnSpec],
+        mappings: list[ExcelColumnMapping],
+        override_ddl: str | None = None,
+        disable_foreign_keys: bool = False,
+        disable_unique_checks: bool = False,
+        insert_ignore: bool = False,
+        on_progress: Callable[[int, str], None] | None = None,
+    ) -> "_SqliteBatchWriter":
+        return _SqliteBatchWriter(
+            path=self._path,
+            table_name=table_name,
+            strategy=strategy,
+            auto_id_pk=auto_id_pk,
+            new_columns=new_columns,
+            mappings=mappings,
+            override_ddl=override_ddl,
+            disable_foreign_keys=disable_foreign_keys,
+            insert_ignore=insert_ignore,
+            on_progress=on_progress,
+        )
 
     async def transfer_tabular(
         self,
@@ -483,14 +634,17 @@ class MariaDbDriver:
         db_name = database or self._config.database
         q = _qualify_backtick(table_name, db_name)
         with self._connect(db_name) as conn, conn.cursor() as cursor:
-            cursor.execute(f"SHOW COLUMNS FROM {q}")
+            cursor.execute(f"SHOW FULL COLUMNS FROM {q}")
             return [
                 TableColumnInfo(
                     name=str(r[0]),
                     data_type=str(r[1]),
-                    nullable=str(r[2]).upper() == "YES",
-                    primary_key=str(r[3]).upper() == "PRI",
-                    default_value=str(r[4]) if r[4] is not None else None,
+                    nullable=str(r[3]).upper() == "YES",
+                    primary_key=str(r[4]).upper() == "PRI",
+                    default_value=str(r[5]) if r[5] is not None else None,
+                    auto_increment="auto_increment" in str(r[6] or "").lower(),
+                    extra=str(r[6] or ""),
+                    comment=str(r[8]) if len(r) > 8 and r[8] else None,
                 )
                 for r in cursor.fetchall()
             ]
@@ -620,6 +774,154 @@ class MariaDbDriver:
     ) -> TableMutationResult:
         return await asyncio.to_thread(self._apply_table_changes_sync, table_name, req)
 
+    def _get_table_details_sync(self, table_name: str, database: str | None = None) -> TableDetails:
+        db_name = database or self._config.database
+        q = _qualify_backtick(table_name, db_name)
+        ddl = self._get_ddl_sync(table_name, db_name)
+        columns = self._list_columns_sync(table_name, db_name)
+        indexes_map: dict[str, TableIndexInfo] = {}
+        fks: list[TableForeignKeyInfo] = []
+        triggers: list[TableTriggerInfo] = []
+
+        with self._connect(db_name) as conn, conn.cursor() as cursor:
+            try:
+                cursor.execute(f"SHOW INDEX FROM {q}")
+                for row in cursor.fetchall():
+                    idx_name = str(row[2])
+                    non_unique = bool(row[1])
+                    col_name = str(row[4])
+                    idx_type = str(row[10]) if len(row) > 10 else "BTREE"
+                    if idx_name not in indexes_map:
+                        indexes_map[idx_name] = TableIndexInfo(
+                            name=idx_name,
+                            columns=[col_name],
+                            unique=not non_unique,
+                            primary=(idx_name == "PRIMARY"),
+                            index_type=idx_type,
+                        )
+                    else:
+                        indexes_map[idx_name].columns.append(col_name)
+            except Exception:
+                pass
+
+            if db_name:
+                try:
+                    cursor.execute(
+                        """
+                        SELECT kcu.CONSTRAINT_NAME, kcu.COLUMN_NAME, kcu.REFERENCED_TABLE_NAME,
+                               kcu.REFERENCED_COLUMN_NAME, rc.UPDATE_RULE, rc.DELETE_RULE
+                        FROM information_schema.KEY_COLUMN_USAGE kcu
+                        LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
+                          ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
+                         AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+                        WHERE kcu.TABLE_SCHEMA = %s AND kcu.TABLE_NAME = %s
+                          AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
+                        """,
+                        (db_name, table_name),
+                    )
+                    for row in cursor.fetchall():
+                        fks.append(
+                            TableForeignKeyInfo(
+                                name=str(row[0]),
+                                column=str(row[1]),
+                                referenced_table=str(row[2]),
+                                referenced_column=str(row[3]),
+                                on_update=str(row[4]) if row[4] else None,
+                                on_delete=str(row[5]) if row[5] else None,
+                            )
+                        )
+                except Exception:
+                    pass
+
+                try:
+                    cursor.execute(f"SHOW TRIGGERS FROM {_quote_backtick(db_name)} LIKE %s", (table_name,))
+                    for row in cursor.fetchall():
+                        triggers.append(
+                            TableTriggerInfo(
+                                name=str(row[0]),
+                                event=str(row[1]),
+                                statement=str(row[3]),
+                                timing=str(row[4]),
+                            )
+                        )
+                except Exception:
+                    pass
+
+        return TableDetails(
+            table_name=table_name,
+            database=db_name,
+            ddl=ddl,
+            columns=columns,
+            indexes=list(indexes_map.values()),
+            foreign_keys=fks,
+            triggers=triggers,
+        )
+
+    async def get_table_details(self, table_name: str, database: str | None = None) -> TableDetails:
+        return await asyncio.to_thread(self._get_table_details_sync, table_name, database)
+
+    def _alter_table_sync(self, table_name: str, req: TableAlterRequest) -> str:
+        db_name = req.database or self._config.database
+        q = _qualify_backtick(table_name, db_name)
+        sql = ""
+        if req.action == "add_column":
+            if not req.column_name or not req.data_type:
+                raise ValueError("Column name and data type are required.")
+            null_sql = " NULL" if req.nullable else " NOT NULL"
+            default_sql = f" DEFAULT {req.default_value}" if req.default_value else ""
+            sql = f"ALTER TABLE {q} ADD COLUMN {_quote_backtick(req.column_name)} {req.data_type}{null_sql}{default_sql}"
+        elif req.action == "drop_column":
+            if not req.column_name:
+                raise ValueError("Column name is required.")
+            sql = f"ALTER TABLE {q} DROP COLUMN {_quote_backtick(req.column_name)}"
+        elif req.action == "modify_column":
+            if not req.column_name or not req.data_type:
+                raise ValueError("Column name and data type are required.")
+            target_name = req.new_column_name or req.column_name
+            null_sql = " NULL" if req.nullable else " NOT NULL"
+            default_sql = f" DEFAULT {req.default_value}" if req.default_value else ""
+            sql = f"ALTER TABLE {q} CHANGE COLUMN {_quote_backtick(req.column_name)} {_quote_backtick(target_name)} {req.data_type}{null_sql}{default_sql}"
+        elif req.action == "add_index":
+            if not req.index_name or not req.index_columns:
+                raise ValueError("Index name and columns are required.")
+            unique_kw = "UNIQUE " if req.unique else ""
+            cols = ", ".join(_quote_backtick(c) for c in req.index_columns)
+            sql = f"ALTER TABLE {q} ADD {unique_kw}INDEX {_quote_backtick(req.index_name)} ({cols})"
+        elif req.action == "drop_index":
+            if not req.index_name:
+                raise ValueError("Index name is required.")
+            if req.index_name == "PRIMARY":
+                sql = f"ALTER TABLE {q} DROP PRIMARY KEY"
+            else:
+                sql = f"ALTER TABLE {q} DROP INDEX {_quote_backtick(req.index_name)}"
+        elif req.action == "add_fk":
+            if not req.fk_name or not req.fk_column or not req.ref_table or not req.ref_column:
+                raise ValueError("Foreign key name, column, reference table and column are required.")
+            ref_q = _qualify_backtick(req.ref_table, db_name)
+            on_del = f" ON DELETE {req.on_delete}" if req.on_delete else ""
+            sql = (
+                f"ALTER TABLE {q} ADD CONSTRAINT {_quote_backtick(req.fk_name)} "
+                f"FOREIGN KEY ({_quote_backtick(req.fk_column)}) REFERENCES {ref_q} ({_quote_backtick(req.ref_column)}){on_del}"
+            )
+        elif req.action == "drop_fk":
+            if not req.fk_name:
+                raise ValueError("Foreign key name is required.")
+            sql = f"ALTER TABLE {q} DROP FOREIGN KEY {_quote_backtick(req.fk_name)}"
+        elif req.action == "drop_trigger":
+            if not req.trigger_name:
+                raise ValueError("Trigger name is required.")
+            trg_q = _qualify_backtick(req.trigger_name, db_name)
+            sql = f"DROP TRIGGER IF EXISTS {trg_q}"
+        else:
+            raise ValueError(f"Unsupported action: {req.action}")
+
+        with self._connect(db_name) as conn, conn.cursor() as cursor:
+            cursor.execute(sql)
+        return sql
+
+    async def alter_table(self, table_name: str, req: TableAlterRequest) -> str:
+        return await asyncio.to_thread(self._alter_table_sync, table_name, req)
+
     def _fetch_all_rows_sync(
         self, table_name: str, database: str | None = None
     ) -> tuple[list[str], list[list[Any]]]:
@@ -635,6 +937,90 @@ class MariaDbDriver:
         self, table_name: str, database: str | None = None
     ) -> tuple[list[str], list[list[Any]]]:
         return await asyncio.to_thread(self._fetch_all_rows_sync, table_name, database)
+
+    async def stream_table_batches(
+        self, table_name: str, database: str | None = None, batch_size: int = 500
+    ) -> AsyncIterator[tuple[int, list[str], list[list[Any]]]]:
+        import pymysql.cursors
+
+        db_name = database or self._config.database
+        q = _qualify_backtick(table_name, db_name)
+        step = max(50, min(batch_size, 50000))
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=3)
+        stop_event = threading.Event()
+
+        def _put(item: tuple[str, Any]) -> None:
+            fut = asyncio.run_coroutine_threadsafe(queue.put(item), loop)
+            fut.result()
+
+        def _producer() -> None:
+            try:
+                with self._connect(db_name) as conn:
+                    with conn.cursor() as cnt_cur:
+                        cnt_cur.execute(f"SELECT COUNT(*) FROM {q}")
+                        cnt_row = cnt_cur.fetchone()
+                        total_rows = int(cnt_row[0]) if cnt_row and cnt_row[0] is not None else 0
+                    with conn.cursor(pymysql.cursors.SSCursor) as cursor:
+                        cursor.execute(f"SELECT * FROM {q}")
+                        cols = [d[0] for d in (cursor.description or [])]
+                        emitted = False
+                        while not stop_event.is_set():
+                            batch = cursor.fetchmany(step)
+                            if not batch:
+                                break
+                            emitted = True
+                            _put(("batch", (total_rows, cols, [list(r) for r in batch])))
+                        if not emitted and not stop_event.is_set():
+                            _put(("batch", (total_rows, cols, [])))
+                if not stop_event.is_set():
+                    _put(("done", None))
+            except Exception as exc:
+                if not stop_event.is_set():
+                    _put(("err", exc))
+
+        worker = threading.Thread(target=_producer, daemon=True)
+        worker.start()
+        try:
+            while True:
+                kind, payload = await queue.get()
+                if kind == "done":
+                    break
+                if kind == "err":
+                    raise payload
+                yield payload
+        finally:
+            stop_event.set()
+
+    def create_batch_writer(
+        self,
+        *,
+        table_name: str,
+        database: str | None,
+        strategy: TransferStrategy,
+        auto_id_pk: bool,
+        new_columns: list[ExcelNewColumnSpec],
+        mappings: list[ExcelColumnMapping],
+        override_ddl: str | None = None,
+        disable_foreign_keys: bool = False,
+        disable_unique_checks: bool = False,
+        insert_ignore: bool = False,
+        on_progress: Callable[[int, str], None] | None = None,
+    ) -> "_MariaDbBatchWriter":
+        return _MariaDbBatchWriter(
+            driver=self,
+            table_name=table_name,
+            database=database,
+            strategy=strategy,
+            auto_id_pk=auto_id_pk,
+            new_columns=new_columns,
+            mappings=mappings,
+            override_ddl=override_ddl,
+            disable_foreign_keys=disable_foreign_keys,
+            disable_unique_checks=disable_unique_checks,
+            insert_ignore=insert_ignore,
+            on_progress=on_progress,
+        )
 
     def _transfer_tabular_sync(
         self,
@@ -941,6 +1327,19 @@ class ClickHouseDriver:
     ) -> TableMutationResult:
         raise NotImplementedError("Inline table mutation is not supported for ClickHouse")
 
+    async def get_table_details(self, table_name: str, database: str | None = None) -> TableDetails:
+        ddl = await self.get_ddl(table_name, database)
+        columns = await self.list_columns(table_name, database)
+        return TableDetails(
+            table_name=table_name,
+            database=database or self._config.database or "default",
+            ddl=ddl,
+            columns=columns,
+        )
+
+    async def alter_table(self, table_name: str, req: TableAlterRequest) -> str:
+        raise NotImplementedError("Table alteration is not supported for ClickHouse.")
+
     def _fetch_all_rows_sync(
         self, table_name: str, database: str | None = None
     ) -> tuple[list[str], list[list[Any]]]:
@@ -957,6 +1356,93 @@ class ClickHouseDriver:
         self, table_name: str, database: str | None = None
     ) -> tuple[list[str], list[list[Any]]]:
         return await asyncio.to_thread(self._fetch_all_rows_sync, table_name, database)
+
+    async def stream_table_batches(
+        self, table_name: str, database: str | None = None, batch_size: int = 500
+    ) -> AsyncIterator[tuple[int, list[str], list[list[Any]]]]:
+        db_name = database or self._config.database or "default"
+        q = _qualify_backtick(table_name, db_name)
+        step = max(50, min(batch_size, 50000))
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=3)
+        stop_event = threading.Event()
+
+        def _put(item: tuple[str, Any]) -> None:
+            fut = asyncio.run_coroutine_threadsafe(queue.put(item), loop)
+            fut.result()
+
+        def _producer() -> None:
+            client = self._client(db_name)
+            try:
+                cnt_res = client.query(f"SELECT COUNT(*) FROM {q}")
+                total_rows = int(cnt_res.result_rows[0][0]) if cnt_res.result_rows else 0
+                with client.query_row_block_stream(f"SELECT * FROM {q}") as stream:
+                    cols = list(stream.source.column_names or [])
+                    buf: list[list[Any]] = []
+                    emitted = False
+                    for block in stream:
+                        if stop_event.is_set():
+                            break
+                        for row in block:
+                            buf.append(list(row))
+                            if len(buf) >= step:
+                                emitted = True
+                                _put(("batch", (total_rows, cols, buf)))
+                                buf = []
+                                if stop_event.is_set():
+                                    break
+                    if buf and not stop_event.is_set():
+                        emitted = True
+                        _put(("batch", (total_rows, cols, buf)))
+                    if not emitted and not stop_event.is_set():
+                        _put(("batch", (total_rows, cols, [])))
+                if not stop_event.is_set():
+                    _put(("done", None))
+            except Exception as exc:
+                if not stop_event.is_set():
+                    _put(("err", exc))
+            finally:
+                client.close()
+
+        worker = threading.Thread(target=_producer, daemon=True)
+        worker.start()
+        try:
+            while True:
+                kind, payload = await queue.get()
+                if kind == "done":
+                    break
+                if kind == "err":
+                    raise payload
+                yield payload
+        finally:
+            stop_event.set()
+
+    def create_batch_writer(
+        self,
+        *,
+        table_name: str,
+        database: str | None,
+        strategy: TransferStrategy,
+        auto_id_pk: bool,
+        new_columns: list[ExcelNewColumnSpec],
+        mappings: list[ExcelColumnMapping],
+        override_ddl: str | None = None,
+        disable_foreign_keys: bool = False,
+        disable_unique_checks: bool = False,
+        insert_ignore: bool = False,
+        on_progress: Callable[[int, str], None] | None = None,
+    ) -> "_ClickHouseBatchWriter":
+        return _ClickHouseBatchWriter(
+            driver=self,
+            table_name=table_name,
+            database=database,
+            strategy=strategy,
+            auto_id_pk=auto_id_pk,
+            new_columns=new_columns,
+            mappings=mappings,
+            override_ddl=override_ddl,
+            on_progress=on_progress,
+        )
 
     def _transfer_tabular_sync(
         self,
@@ -1258,3 +1744,596 @@ async def test_connection(config: ConnectionConfig) -> ConnectionTestResult:
     except Exception as exc:
         latency_ms = int((time.perf_counter() - started) * 1000)
         return ConnectionTestResult(ok=False, latency_ms=latency_ms, message=str(exc))
+
+
+def _format_default_sql(default_val: str | None) -> str:
+    if default_val is None:
+        return ""
+    up = default_val.strip().upper()
+    if up in ("NULL", "CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP()", "NOW()", "CURRENT_DATE", "TRUE", "FALSE"):
+        return f" DEFAULT {default_val.strip()}"
+    if re.fullmatch(r"-?\d+(\.\d+)?", default_val.strip()):
+        return f" DEFAULT {default_val.strip()}"
+    escaped = default_val.replace("'", "''")
+    return f" DEFAULT '{escaped}'"
+
+
+def _rewrite_create_table_ddl(
+    source_ddl: str,
+    target_table: str,
+    target_database: str | None,
+    driver: str,
+) -> str:
+    if driver == "sqlite":
+        q_target = _quote_double(target_table)
+    elif driver in ("mysql", "mariadb", "clickhouse"):
+        q_target = _qualify_backtick(target_table, target_database)
+    else:
+        q_target = _quote_double(target_table)
+    pattern = re.compile(
+        r"^(\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?)(?:[`\"][^`\"]+[`\"]\s*\.\s*)?[`\"]?[^`\"\s(]+[`\"]?",
+        re.IGNORECASE,
+    )
+    rewritten, count = pattern.subn(rf"\1{q_target}", source_ddl.strip(), count=1)
+    return rewritten if count > 0 else source_ddl
+
+
+class _SqliteBatchWriter:
+    def __init__(
+        self,
+        *,
+        path: str,
+        table_name: str,
+        strategy: TransferStrategy,
+        auto_id_pk: bool,
+        new_columns: list[ExcelNewColumnSpec],
+        mappings: list[ExcelColumnMapping],
+        override_ddl: str | None = None,
+        disable_foreign_keys: bool = False,
+        insert_ignore: bool = False,
+        on_progress: Callable[[int, str], None] | None = None,
+    ) -> None:
+        self._path = path
+        self._table_name = table_name
+        self._strategy = strategy
+        self._auto_id_pk = auto_id_pk
+        self._new_columns = new_columns
+        self._mappings = mappings
+        self._override_ddl = override_ddl
+        self._disable_foreign_keys = disable_foreign_keys
+        self._insert_ignore = insert_ignore
+        self._on_progress = on_progress
+        self._conn: aiosqlite.Connection | None = None
+        self._backup_name: str | None = None
+        self._created_new = False
+        self._insert_sql = ""
+        self.ddl: str | None = None
+        self.inserted = 0
+
+    async def prepare(self) -> None:
+        q = _quote_double(self._table_name)
+        if self._strategy == "replace":
+            insert_verb = "INSERT OR REPLACE INTO"
+        elif self._insert_ignore:
+            insert_verb = "INSERT OR IGNORE INTO"
+        else:
+            insert_verb = "INSERT INTO"
+        is_create = self._strategy in ("create", "drop_create")
+        if is_create:
+            cols = [c for c in self._new_columns if c.include and c.target_name.strip()]
+            if not cols:
+                raise ValueError("Select at least one column to create.")
+            if self._override_ddl and self._override_ddl.strip():
+                self.ddl = self._override_ddl.strip()
+            else:
+                col_defs: list[str] = []
+                if self._auto_id_pk:
+                    col_defs.append('"id" INTEGER PRIMARY KEY AUTOINCREMENT')
+                pk_cols = [c.target_name.strip() for c in cols if c.primary_key]
+                single_ai_pk = not self._auto_id_pk and len(pk_cols) == 1 and any(c.primary_key and c.auto_increment for c in cols)
+                for c in cols:
+                    if single_ai_pk and c.primary_key and c.auto_increment:
+                        col_defs.append(f"{_quote_double(c.target_name.strip())} INTEGER PRIMARY KEY AUTOINCREMENT")
+                    else:
+                        null_sql = "" if (c.nullable and not c.primary_key) else " NOT NULL"
+                        def_sql = _format_default_sql(c.default_value)
+                        col_defs.append(f"{_quote_double(c.target_name.strip())} {c.data_type}{null_sql}{def_sql}")
+                if pk_cols and not self._auto_id_pk and not single_ai_pk:
+                    col_defs.append(f"PRIMARY KEY ({', '.join(_quote_double(p) for p in pk_cols)})")
+                self.ddl = f"CREATE TABLE {q} (\n  " + ",\n  ".join(col_defs) + "\n)"
+            target_cols = [c.target_name.strip() for c in cols]
+        else:
+            active_maps = [m for m in self._mappings if m.target_column.strip()]
+            if not active_maps:
+                raise ValueError("Map at least one source column to a target table column.")
+            target_cols = [m.target_column.strip() for m in active_maps]
+
+        col_sql = ", ".join(_quote_double(c) for c in target_cols)
+        placeholders = ", ".join("?" for _ in target_cols)
+        self._insert_sql = f"{insert_verb} {q} ({col_sql}) VALUES ({placeholders})"
+
+        self._conn = await aiosqlite.connect(self._path)
+        await self._conn.execute("PRAGMA synchronous = NORMAL")
+        if self._disable_foreign_keys:
+            await self._conn.execute("PRAGMA foreign_keys = OFF")
+        if self._strategy == "drop_create":
+            cur = await self._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (self._table_name,)
+            )
+            if await cur.fetchone():
+                self._backup_name = f"{self._table_name}__bak_{int(time.time())}"
+                if self._on_progress:
+                    self._on_progress(0, f"Backing up {self._table_name}...")
+                await self._conn.execute(f"ALTER TABLE {q} RENAME TO {_quote_double(self._backup_name)}")
+        elif self._strategy == "truncate_insert":
+            if self._on_progress:
+                self._on_progress(0, f"Truncating {self._table_name}...")
+            await self._conn.execute(f"DELETE FROM {q}")
+
+        if self.ddl:
+            if self._on_progress:
+                self._on_progress(0, f"Creating table {self._table_name}...")
+            await self._conn.execute(self.ddl)
+            self._created_new = True
+            if not self._override_ddl:
+                for c in self._new_columns:
+                    if c.include and c.indexed and not c.primary_key:
+                        idx_name = _quote_double(f"idx_{self._table_name}_{c.target_name.strip()}")
+                        await self._conn.execute(
+                            f"CREATE INDEX IF NOT EXISTS {idx_name} ON {q} ({_quote_double(c.target_name.strip())})"
+                        )
+
+    async def write_batch(self, rows: list[list[Any]]) -> int:
+        if not self._conn or not rows:
+            return self.inserted
+        await self._conn.executemany(self._insert_sql, rows)
+        self.inserted += len(rows)
+        return self.inserted
+
+    async def commit(self) -> None:
+        if not self._conn:
+            return
+        try:
+            if self._backup_name:
+                await self._conn.execute(f"DROP TABLE IF EXISTS {_quote_double(self._backup_name)}")
+            await self._conn.commit()
+        finally:
+            await self._conn.close()
+            self._conn = None
+
+    async def abort(self) -> None:
+        if not self._conn:
+            return
+        try:
+            await self._conn.rollback()
+            if self._backup_name:
+                q = _quote_double(self._table_name)
+                if self._created_new:
+                    await self._conn.execute(f"DROP TABLE IF EXISTS {q}")
+                await self._conn.execute(f"ALTER TABLE {_quote_double(self._backup_name)} RENAME TO {q}")
+                await self._conn.commit()
+        finally:
+            await self._conn.close()
+            self._conn = None
+
+
+class _MariaDbBatchWriter:
+    def __init__(
+        self,
+        *,
+        driver: MariaDbDriver,
+        table_name: str,
+        database: str | None,
+        strategy: TransferStrategy,
+        auto_id_pk: bool,
+        new_columns: list[ExcelNewColumnSpec],
+        mappings: list[ExcelColumnMapping],
+        override_ddl: str | None = None,
+        disable_foreign_keys: bool = False,
+        disable_unique_checks: bool = False,
+        insert_ignore: bool = False,
+        on_progress: Callable[[int, str], None] | None = None,
+    ) -> None:
+        self._driver = driver
+        self._table_name = table_name
+        self._db_name = database or driver._config.database
+        self._strategy = strategy
+        self._auto_id_pk = auto_id_pk
+        self._new_columns = new_columns
+        self._mappings = mappings
+        self._override_ddl = override_ddl
+        self._disable_foreign_keys = disable_foreign_keys
+        self._disable_unique_checks = disable_unique_checks
+        self._insert_ignore = insert_ignore
+        self._on_progress = on_progress
+        self._conn: Any = None
+        self._q_backup: str | None = None
+        self._created_new = False
+        self._insert_sql = ""
+        self.ddl: str | None = None
+        self.inserted = 0
+
+    def _prepare_sync(self) -> None:
+        q = _qualify_backtick(self._table_name, self._db_name)
+        is_create = self._strategy in ("create", "drop_create")
+        if is_create:
+            cols = [c for c in self._new_columns if c.include and c.target_name.strip()]
+            if not cols:
+                raise ValueError("Select at least one column to create.")
+            if self._override_ddl and self._override_ddl.strip():
+                self.ddl = self._override_ddl.strip()
+            else:
+                col_defs: list[str] = []
+                if self._auto_id_pk:
+                    col_defs.append("`id` BIGINT NOT NULL AUTO_INCREMENT")
+                pk_cols = [c.target_name.strip() for c in cols if c.primary_key]
+                for c in cols:
+                    null_sql = " NULL" if (c.nullable and not c.primary_key) else " NOT NULL"
+                    ai_sql = " AUTO_INCREMENT" if (c.auto_increment and not self._auto_id_pk) else ""
+                    def_sql = _format_default_sql(c.default_value) if not c.auto_increment else ""
+                    extra_low = (c.extra or "").lower()
+                    on_upd = " ON UPDATE CURRENT_TIMESTAMP" if "on update current_timestamp" in extra_low else ""
+                    cmt_sql = f" COMMENT '{c.comment.replace(chr(39), chr(39)*2)}'" if c.comment else ""
+                    col_defs.append(
+                        f"{_quote_backtick(c.target_name.strip())} {c.data_type}{null_sql}{def_sql}{on_upd}{ai_sql}{cmt_sql}"
+                    )
+                if self._auto_id_pk:
+                    col_defs.append("PRIMARY KEY (`id`)")
+                elif pk_cols:
+                    col_defs.append(f"PRIMARY KEY ({', '.join(_quote_backtick(p) for p in pk_cols)})")
+                for c in cols:
+                    if c.indexed and not c.primary_key:
+                        col_defs.append(
+                            f"INDEX {_quote_backtick(f'idx_{c.target_name.strip()}')} ({_quote_backtick(c.target_name.strip())})"
+                        )
+                self.ddl = f"CREATE TABLE {q} (\n  " + ",\n  ".join(col_defs) + "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+            target_cols = [c.target_name.strip() for c in cols]
+        else:
+            active_maps = [m for m in self._mappings if m.target_column.strip()]
+            if not active_maps:
+                raise ValueError("Map at least one source column to a target table column.")
+            target_cols = [m.target_column.strip() for m in active_maps]
+
+        if self._strategy == "replace":
+            insert_verb = "REPLACE INTO"
+        elif self._insert_ignore:
+            insert_verb = "INSERT IGNORE INTO"
+        else:
+            insert_verb = "INSERT INTO"
+        col_sql = ", ".join(_quote_backtick(c) for c in target_cols)
+        placeholders = ", ".join("%s" for _ in target_cols)
+        self._insert_sql = f"{insert_verb} {q} ({col_sql}) VALUES ({placeholders})"
+
+        self._conn = self._driver._connect(self._db_name)
+        self._conn.autocommit(False)
+        with self._conn.cursor() as cursor:
+            if self._disable_foreign_keys:
+                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+            if self._disable_unique_checks:
+                cursor.execute("SET UNIQUE_CHECKS = 0")
+            if self._strategy == "drop_create":
+                cursor.execute("SHOW TABLES LIKE %s", (self._table_name,))
+                if cursor.fetchone():
+                    backup_name = f"{self._table_name}__bak_{int(time.time())}"
+                    self._q_backup = _qualify_backtick(backup_name, self._db_name)
+                    if self._on_progress:
+                        self._on_progress(0, f"Backing up {self._table_name}...")
+                    cursor.execute(f"RENAME TABLE {q} TO {self._q_backup}")
+            elif self._strategy == "truncate_insert":
+                if self._on_progress:
+                    self._on_progress(0, f"Truncating {self._table_name}...")
+                cursor.execute(f"TRUNCATE TABLE {q}")
+
+            if self.ddl:
+                if self._on_progress:
+                    self._on_progress(0, f"Creating table {self._table_name}...")
+                cursor.execute(self.ddl)
+                self._created_new = True
+        self._conn.begin()
+
+    def _write_batch_sync(self, rows: list[list[Any]]) -> int:
+        if not self._conn or not rows:
+            return self.inserted
+        with self._conn.cursor() as cursor:
+            cursor.executemany(self._insert_sql, rows)
+        self.inserted += len(rows)
+        return self.inserted
+
+    def _commit_sync(self) -> None:
+        if not self._conn:
+            return
+        try:
+            self._conn.commit()
+            if self._q_backup:
+                with self._conn.cursor() as cursor:
+                    cursor.execute(f"DROP TABLE IF EXISTS {self._q_backup}")
+                self._conn.commit()
+        finally:
+            self._conn.close()
+            self._conn = None
+
+    def _abort_sync(self) -> None:
+        if not self._conn:
+            return
+        try:
+            try:
+                self._conn.rollback()
+            except Exception:
+                pass
+            if self._q_backup:
+                q = _qualify_backtick(self._table_name, self._db_name)
+                with self._conn.cursor() as rc:
+                    if self._created_new:
+                        rc.execute(f"DROP TABLE IF EXISTS {q}")
+                    rc.execute(f"RENAME TABLE {self._q_backup} TO {q}")
+                self._conn.commit()
+        finally:
+            self._conn.close()
+            self._conn = None
+
+    async def prepare(self) -> None:
+        await asyncio.to_thread(self._prepare_sync)
+
+    async def write_batch(self, rows: list[list[Any]]) -> int:
+        return await asyncio.to_thread(self._write_batch_sync, rows)
+
+    async def commit(self) -> None:
+        await asyncio.to_thread(self._commit_sync)
+
+    async def abort(self) -> None:
+        await asyncio.to_thread(self._abort_sync)
+
+
+class _ClickHouseBatchWriter:
+    def __init__(
+        self,
+        *,
+        driver: ClickHouseDriver,
+        table_name: str,
+        database: str | None,
+        strategy: TransferStrategy,
+        auto_id_pk: bool,
+        new_columns: list[ExcelNewColumnSpec],
+        mappings: list[ExcelColumnMapping],
+        override_ddl: str | None = None,
+        on_progress: Callable[[int, str], None] | None = None,
+    ) -> None:
+        self._driver = driver
+        self._table_name = table_name
+        self._db_name = database or driver._config.database or "default"
+        self._strategy = strategy
+        self._auto_id_pk = auto_id_pk
+        self._new_columns = new_columns
+        self._mappings = mappings
+        self._override_ddl = override_ddl
+        self._on_progress = on_progress
+        self._client: Any = None
+        self._q_backup: str | None = None
+        self._created_new = False
+        self._target_cols: list[str] = []
+        self.ddl: str | None = None
+        self.inserted = 0
+
+    def _prepare_sync(self) -> None:
+        if self._strategy == "replace":
+            raise NotImplementedError("REPLACE strategy is not supported for ClickHouse.")
+        q = _qualify_backtick(self._table_name, self._db_name)
+        is_create = self._strategy in ("create", "drop_create")
+        if is_create:
+            cols = [c for c in self._new_columns if c.include and c.target_name.strip()]
+            if not cols:
+                raise ValueError("Select at least one column to create.")
+            if self._override_ddl and self._override_ddl.strip():
+                self.ddl = self._override_ddl.strip()
+            else:
+                col_defs = []
+                for c in cols:
+                    col_type = (
+                        f"Nullable({c.data_type})"
+                        if (c.nullable and not c.primary_key and not c.data_type.startswith("Nullable"))
+                        else c.data_type
+                    )
+                    col_defs.append(f"{_quote_backtick(c.target_name.strip())} {col_type}")
+                pk_cols = [c.target_name.strip() for c in cols if c.primary_key]
+                order_by = ", ".join(_quote_backtick(p) for p in pk_cols) if pk_cols else "tuple()"
+                self.ddl = f"CREATE TABLE {q} (\n  " + ",\n  ".join(col_defs) + f"\n) ENGINE = MergeTree() ORDER BY ({order_by})"
+            self._target_cols = [c.target_name.strip() for c in cols]
+        else:
+            active_maps = [m for m in self._mappings if m.target_column.strip()]
+            if not active_maps:
+                raise ValueError("Map at least one source column to a target table column.")
+            self._target_cols = [m.target_column.strip() for m in active_maps]
+
+        self._client = self._driver._client(self._db_name)
+        if self._strategy == "drop_create":
+            exists_res = self._client.query(f"EXISTS TABLE {q}")
+            if exists_res.result_rows and exists_res.result_rows[0][0]:
+                backup_name = f"{self._table_name}__bak_{int(time.time())}"
+                self._q_backup = _qualify_backtick(backup_name, self._db_name)
+                if self._on_progress:
+                    self._on_progress(0, f"Backing up {self._table_name}...")
+                self._client.command(f"RENAME TABLE {q} TO {self._q_backup}")
+        elif self._strategy == "truncate_insert":
+            self._client.command(f"TRUNCATE TABLE {q}")
+
+        if self.ddl:
+            self._client.command(self.ddl)
+            self._created_new = True
+
+    def _write_batch_sync(self, rows: list[list[Any]]) -> int:
+        if not self._client or not rows:
+            return self.inserted
+        self._client.insert(self._table_name, rows, column_names=self._target_cols)
+        self.inserted += len(rows)
+        return self.inserted
+
+    def _commit_sync(self) -> None:
+        if not self._client:
+            return
+        try:
+            if self._q_backup:
+                self._client.command(f"DROP TABLE IF EXISTS {self._q_backup}")
+        finally:
+            self._client.close()
+            self._client = None
+
+    def _abort_sync(self) -> None:
+        if not self._client:
+            return
+        try:
+            if self._q_backup:
+                q = _qualify_backtick(self._table_name, self._db_name)
+                if self._created_new:
+                    self._client.command(f"DROP TABLE IF EXISTS {q}")
+                self._client.command(f"RENAME TABLE {self._q_backup} TO {q}")
+        finally:
+            self._client.close()
+            self._client = None
+
+    async def prepare(self) -> None:
+        await asyncio.to_thread(self._prepare_sync)
+
+    async def write_batch(self, rows: list[list[Any]]) -> int:
+        return await asyncio.to_thread(self._write_batch_sync, rows)
+
+    async def commit(self) -> None:
+        await asyncio.to_thread(self._commit_sync)
+
+    async def abort(self) -> None:
+        await asyncio.to_thread(self._abort_sync)
+
+
+async def stream_transfer_table(
+    *,
+    source_config: ConnectionConfig,
+    source_table: str,
+    source_database: str | None,
+    target_config: ConnectionConfig,
+    target_table: str,
+    target_database: str | None,
+    strategy: TransferStrategy,
+    auto_id_pk: bool = False,
+    batch_size: int = 500,
+    clone_source_ddl: bool = False,
+    disable_foreign_keys: bool = False,
+    disable_unique_checks: bool = False,
+    insert_ignore: bool = False,
+    new_columns: list[ExcelNewColumnSpec] | None = None,
+    mappings: list[ExcelColumnMapping] | None = None,
+    on_progress: Callable[[int, int, str], None] | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> tuple[int, str | None]:
+    """Stream rows in batches from source driver directly into target driver without loading the whole table."""
+    from formats.excel_import import infer_column_type, sanitize_sql_identifier
+
+    eff_src = source_config.model_copy(update={"database": source_database}) if source_database else source_config
+    eff_tgt = target_config.model_copy(update={"database": target_database}) if target_database else target_config
+
+    async def _run(src_drv: Any, tgt_drv: Any) -> tuple[int, str | None]:
+        is_create = strategy in ("create", "drop_create")
+        override_ddl: str | None = None
+        if is_create and clone_source_ddl and source_config.driver == target_config.driver:
+            try:
+                raw_ddl = await src_drv.get_ddl(source_table, source_database)
+                if raw_ddl and not raw_ddl.strip().startswith("--"):
+                    override_ddl = _rewrite_create_table_ddl(
+                        raw_ddl, target_table, target_database, target_config.driver
+                    )
+            except Exception:
+                override_ddl = None
+
+        writer: Any = None
+        indices: list[int] = []
+        try:
+            async for total_rows, cols, batch in src_drv.stream_table_batches(
+                source_table, source_database, batch_size=batch_size
+            ):
+                if is_cancelled and is_cancelled():
+                    raise RuntimeError("Transfer cancelled by user.")
+                if writer is None:
+                    eff_new_cols = list(new_columns or [])
+                    eff_maps = list(mappings or [])
+                    if is_create and not eff_new_cols:
+                        src_col_meta: dict[str, TableColumnInfo] = {}
+                        try:
+                            for cm in await src_drv.list_columns(source_table, source_database):
+                                src_col_meta[cm.name] = cm
+                        except Exception:
+                            pass
+                        for c_idx, col_name in enumerate(cols):
+                            cm = src_col_meta.get(col_name)
+                            if cm and source_config.driver == target_config.driver:
+                                data_type = cm.data_type
+                            else:
+                                sample = [r[c_idx] if c_idx < len(r) else None for r in batch[:200]]
+                                data_type = infer_column_type(sample, target_config.driver)
+                            eff_new_cols.append(
+                                ExcelNewColumnSpec(
+                                    source_index=c_idx,
+                                    source_name=col_name,
+                                    target_name=col_name if (cm and source_config.driver == target_config.driver) else sanitize_sql_identifier(col_name, fallback=f"col_{c_idx + 1}"),
+                                    data_type=data_type,
+                                    nullable=cm.nullable if cm else True,
+                                    primary_key=cm.primary_key if cm else False,
+                                    indexed=False,
+                                    include=True,
+                                    auto_increment=cm.auto_increment if cm else False,
+                                    default_value=cm.default_value if cm else None,
+                                    extra=cm.extra if cm else "",
+                                    comment=cm.comment if cm else None,
+                                )
+                            )
+                    elif not is_create and not eff_maps:
+                        eff_maps = [ExcelColumnMapping(source_index=i, target_column=c) for i, c in enumerate(cols)]
+
+                    indices = (
+                        [c.source_index for c in eff_new_cols if c.include and c.target_name.strip()]
+                        if is_create
+                        else [m.source_index for m in eff_maps if m.target_column.strip()]
+                    )
+                    if not indices:
+                        raise ValueError("Select or map at least one column.")
+
+                    writer = tgt_drv.create_batch_writer(
+                        table_name=target_table,
+                        database=target_database,
+                        strategy=strategy,
+                        auto_id_pk=auto_id_pk,
+                        new_columns=eff_new_cols,
+                        mappings=eff_maps,
+                        override_ddl=override_ddl,
+                        disable_foreign_keys=disable_foreign_keys,
+                        disable_unique_checks=disable_unique_checks,
+                        insert_ignore=insert_ignore,
+                        on_progress=lambda p, msg: on_progress(p, total_rows, msg) if on_progress else None,
+                    )
+                    await writer.prepare()
+
+                if batch:
+                    projected = [[r[idx] if idx < len(r) else None for idx in indices] for r in batch]
+                    inserted = await writer.write_batch(projected)
+                    if on_progress:
+                        on_progress(
+                            inserted,
+                            total_rows,
+                            f"Streamed {inserted:,} / {total_rows:,} rows..." if total_rows else f"Streamed {inserted:,} rows...",
+                        )
+
+            if writer is None:
+                return 0, None
+            await writer.commit()
+            return writer.inserted, writer.ddl
+        except Exception:
+            if writer is not None:
+                await writer.abort()
+            raise
+
+    return await with_driver(
+        eff_src,
+        lambda src_drv: with_driver(
+            eff_tgt,
+            lambda tgt_drv: _run(src_drv, tgt_drv),
+            operation="transfer_write",
+        ),
+        operation="transfer_read",
+    )

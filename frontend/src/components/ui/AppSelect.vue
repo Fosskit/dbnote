@@ -98,7 +98,8 @@ onBeforeUnmount(() => {
     <button
       type="button"
       :disabled="disabled"
-      class="w-full flex items-center justify-between gap-2 rounded-md border dbn-input dbn-border px-2.5 py-1.5 text-left focus:outline-none disabled:opacity-50"
+      class="w-full flex items-center justify-between gap-2 border dbn-input dbn-border px-2.5 py-1.5 text-left focus:outline-none focus:ring-1 focus:ring-[var(--dbn-accent)] disabled:opacity-50 transition-colors"
+      :class="{ 'border-[var(--dbn-accent)]': open }"
       @click="toggleOpen"
     >
       <span class="truncate" :class="selectedOption ? '' : 'dbn-muted'">
@@ -114,17 +115,17 @@ onBeforeUnmount(() => {
       <div
         v-if="open"
         ref="menuRef"
-        :style="menuStyle"
-        class="fixed z-[120] max-h-56 overflow-y-auto rounded-md border dbn-elevated dbn-border py-1 shadow-xl text-xs"
+        :style="{ ...menuStyle, borderRadius: 'var(--dbn-radius-input)' }"
+        class="fixed z-[120] max-h-56 overflow-y-auto border dbn-elevated dbn-border p-1 shadow-xl text-xs"
       >
         <button
           v-for="opt in options"
           :key="String(opt.value)"
           type="button"
           :disabled="opt.disabled"
-          class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left transition-colors"
+          class="w-full flex items-center justify-between gap-2 px-2 py-1.5 text-left transition-colors"
           :class="[
-            opt.value === modelValue ? 'dbn-accent-active font-medium' : 'hover:opacity-80',
+            opt.value === modelValue ? 'dbn-accent-active font-medium' : 'dbn-option-hover',
             opt.disabled ? 'opacity-40' : '',
           ]"
           @click="selectOption(opt)"
@@ -133,7 +134,7 @@ onBeforeUnmount(() => {
             <span>{{ opt.label }}</span>
             <span v-if="opt.hint" class="ml-1.5 text-[11px] dbn-muted">{{ opt.hint }}</span>
           </span>
-          <Check v-if="opt.value === modelValue" class="w-3.5 h-3.5 flex-shrink-0" />
+          <Check v-if="opt.value === modelValue" class="w-3.5 h-3.5 flex-shrink-0" style="color: var(--dbn-accent)" />
         </button>
       </div>
     </Teleport>

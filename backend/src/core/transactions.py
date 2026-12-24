@@ -8,8 +8,8 @@ from typing import Any
 
 import aiosqlite
 
-from dbnote_drivers.ssh_tunnel import maybe_ssh_tunnel
-from dbnote_types import ConnectionConfig, TransactionStatus
+from drivers.ssh_tunnel import maybe_ssh_tunnel
+from models import ConnectionConfig, TransactionStatus
 
 
 @dataclass

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from dbnote_types import DriverDescriptor, DriverKind, DriverManifest, DriverStatus
+from models import DriverDescriptor, DriverKind, DriverManifest, DriverStatus
 
 DEFAULT_DRIVERS: list[DriverDescriptor] = [
     DriverDescriptor(

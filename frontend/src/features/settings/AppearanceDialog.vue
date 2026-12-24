@@ -1,12 +1,29 @@
 <script setup lang="ts">
 import { Check, Moon, Sun, X } from "lucide-vue-next";
 import AppIcon from "@/components/ui/AppIcon.vue";
+import AppSelect from "@/components/ui/AppSelect.vue";
 import { useTheme } from "@/composables/useTheme";
 
 defineProps<{ open: boolean }>();
 const emit = defineEmits<{ (e: "update:open", value: boolean): void }>();
 
-const { themeMode, grayScale, accentColor, iconTheme, GRAY_SCALES, ACCENT_COLORS, ICON_THEMES } = useTheme();
+const {
+  themeMode,
+  grayScale,
+  accentColor,
+  iconTheme,
+  radiusPreset,
+  khmerFont,
+  generalFont,
+  consoleFont,
+  GRAY_SCALES,
+  ACCENT_COLORS,
+  ICON_THEMES,
+  RADIUS_PRESETS,
+  KHMER_FONT_OPTIONS,
+  GENERAL_FONT_OPTIONS,
+  CONSOLE_FONT_OPTIONS,
+} = useTheme();
 </script>
 
 <template>
@@ -116,6 +133,50 @@ const { themeMode, grayScale, accentColor, iconTheme, GRAY_SCALES, ACCENT_COLORS
                 <Check v-if="iconTheme === set.id" class="w-3.5 h-3.5 ml-1" />
               </div>
             </button>
+          </div>
+        </div>
+
+        <!-- Corner Radius -->
+        <div class="space-y-1.5">
+          <div class="font-semibold uppercase tracking-wide dbn-muted text-[11px]">Corner Radius (Panels &amp; Buttons)</div>
+          <div class="grid grid-cols-4 gap-2">
+            <button
+              v-for="rad in RADIUS_PRESETS"
+              :key="rad.id"
+              type="button"
+              class="flex items-center justify-between border px-2.5 py-2 transition-colors"
+              :class="radiusPreset === rad.id ? 'dbn-accent-active' : 'dbn-border hover:opacity-90'"
+              :style="{ borderRadius: rad.control }"
+              @click="radiusPreset = rad.id"
+            >
+              <span class="flex items-center gap-1.5">
+                <span
+                  class="w-3.5 h-3.5 border dbn-border dbn-panel inline-block"
+                  :style="{ borderRadius: rad.panel }"
+                />
+                <span>{{ rad.label }}</span>
+              </span>
+              <Check v-if="radiusPreset === rad.id" class="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+
+        <!-- Typography / Fonts -->
+        <div class="space-y-2 pt-1 border-t dbn-border">
+          <div class="font-semibold uppercase tracking-wide dbn-muted text-[11px]">Fonts</div>
+          <div class="grid grid-cols-1 gap-2">
+            <div class="space-y-1">
+              <label class="text-[11px] dbn-muted">Khmer Unicode Font (U+1780–U+17FF)</label>
+              <AppSelect v-model="khmerFont" :options="KHMER_FONT_OPTIONS" />
+            </div>
+            <div class="space-y-1">
+              <label class="text-[11px] dbn-muted">General Text Font</label>
+              <AppSelect v-model="generalFont" :options="GENERAL_FONT_OPTIONS" />
+            </div>
+            <div class="space-y-1">
+              <label class="text-[11px] dbn-muted">Console &amp; SQL Editor Font</label>
+              <AppSelect v-model="consoleFont" :options="CONSOLE_FONT_OPTIONS" />
+            </div>
           </div>
         </div>
       </div>

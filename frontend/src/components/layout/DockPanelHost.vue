@@ -126,12 +126,12 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
   <div
     ref="hostRef"
     v-if="panels.length > 0 || draggingPanelId"
-    class="relative flex min-w-0 min-h-0 flex-shrink-0 dbn-panel"
+    class="relative flex min-w-0 min-h-0 flex-shrink-0 dbn-canvas p-1 gap-1"
     :style="containerStyle"
     :class="[
-      isHorizontal ? 'flex-row border-t dbn-border w-full' : 'flex-col h-full',
-      zone === 'left' || zone === 'inner-left' ? 'border-r dbn-border' : '',
-      zone === 'right' || zone === 'inner-right' ? 'border-l dbn-border' : '',
+      isHorizontal ? 'flex-row w-full pt-0' : 'flex-col h-full',
+      zone === 'left' || zone === 'inner-left' ? 'pr-0' : '',
+      zone === 'right' || zone === 'inner-right' ? 'pl-0' : '',
       panels.length === 0 ? (isHorizontal ? 'h-10 w-full' : 'w-12 h-full') : '',
     ]"
     @dragover.prevent
@@ -140,7 +140,7 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
     <!-- Drop target overlay when dragging -->
     <div
       v-if="draggingPanelId"
-      class="absolute inset-1 z-30 rounded-md border-2 border-dashed flex items-center justify-center text-[11px] font-medium pointer-events-none"
+      class="absolute inset-1 z-30 dbn-panel-card border-2 border-dashed flex items-center justify-center text-[11px] font-medium pointer-events-none"
       style="border-color: var(--dbn-accent); background-color: var(--dbn-accent-soft)"
     >
       Drop: {{ zone }}
@@ -148,7 +148,7 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
 
     <template v-for="(panel, idx) in panels" :key="panel.id">
       <div
-        class="flex flex-col min-w-0 min-h-0 overflow-hidden"
+        class="flex flex-col min-w-0 min-h-0 overflow-hidden dbn-panel-card border dbn-border dbn-panel"
         :style="{ flex: `${panel.weight || 1} 1 0%` }"
       >
         <!-- Draggable Panel Header -->
@@ -184,8 +184,8 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
       <!-- Inter-panel Splitter (top/down for vertical zones, left/right for horizontal zones) -->
       <div
         v-if="idx < panels.length - 1"
-        class="flex-shrink-0 dbn-border transition-colors hover:bg-indigo-500/60"
-        :class="isHorizontal ? 'w-1 h-full border-r cursor-col-resize' : 'h-1 w-full border-b cursor-row-resize'"
+        class="flex-shrink-0 rounded-full transition-colors hover:bg-indigo-500/60"
+        :class="isHorizontal ? 'w-1 h-full cursor-col-resize' : 'h-1 w-full cursor-row-resize'"
         title="Drag to resize split"
         @pointerdown="startSplitResize($event, idx)"
       />

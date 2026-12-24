@@ -60,8 +60,11 @@ const mappings = ref<ExcelColumnMapping[]>([]);
 const activeSubTab = ref<"columns" | "preview" | "ddl">("columns");
 
 const importing = ref(false);
+const prodConfirmed = ref(false);
 const errorMsg = ref<string | null>(null);
 const importResult = ref<ExcelImportResult | null>(null);
+
+const isTargetProd = computed(() => selectedConnection.value?.environment === "prod");
 
 const sqlConnections = computed(() => props.connections.filter((c) => c.driver !== "redis"));
 
@@ -143,6 +146,7 @@ watch(
 );
 
 watch(targetConnectionId, async (cid) => {
+  prodConfirmed.value = false;
   databases.value = [];
   existingTables.value = [];
   existingColumns.value = [];
@@ -313,6 +317,7 @@ const generatedDdl = computed(() => {
 
 const canImport = computed(() => {
   if (!preview.value || !targetConnectionId.value || importing.value) return false;
+  if (isTargetProd.value && !prodConfirmed.value) return false;
   if (mode.value === "create") {
     return (
       newTableName.value.trim().length > 0 &&
@@ -655,10 +660,20 @@ async function runImport() {
           </div>
         </template>
 
+        <div
+          v-if="isTargetProd"
+          class="flex items-center justify-between gap-2 rounded-md border dbn-alert-error px-3 py-2 flex-shrink-0"
+        >
+          <span>
+            <strong>PRODUCTION TARGET:</strong> Importing into <strong>{{ selectedConnection?.name }}</strong>.
+          </span>
+          <AppCheckbox v-model="prodConfirmed" label="Confirm PRODUCTION import" />
+        </div>
+
         <!-- Error / Success Banners -->
         <div
           v-if="errorMsg"
-          class="flex items-center gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 text-rose-300 px-3 py-2 flex-shrink-0"
+          class="flex items-center gap-2 rounded-md border dbn-alert-error px-3 py-2 flex-shrink-0"
         >
           <AlertCircle class="w-4 h-4 flex-shrink-0" />
           <span class="truncate">{{ errorMsg }}</span>
@@ -666,7 +681,7 @@ async function runImport() {
 
         <div
           v-if="importResult"
-          class="flex items-center justify-between gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 px-3 py-2 flex-shrink-0"
+          class="flex items-center justify-between gap-2 rounded-md border dbn-alert-success px-3 py-2 flex-shrink-0"
         >
           <div class="flex items-center gap-2">
             <CheckCircle2 class="w-4 h-4 flex-shrink-0" />

@@ -199,3 +199,20 @@ export function formatSqlClient(sql: string, driver: DriverKind = "sqlite"): str
     return sql;
   }
 }
+
+export function classifySqlRiskClient(sql: string, driver: DriverKind = "sqlite"): "read" | "write" | "destructive" {
+  const upper = sql.replace(/--.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "").toUpperCase();
+  if (driver === "redis") {
+    if (/\b(FLUSHALL|FLUSHDB|DEL|UNLINK|SHUTDOWN|CONFIG|RENAME)\b/.test(upper)) return "destructive";
+    if (/\b(SET|MSET|HSET|HDEL|LPUSH|RPUSH|LPOP|RPOP|SADD|SREM|ZADD|ZREM|EXPIRE|INCR|DECR)\b/.test(upper)) return "write";
+    return "read";
+  }
+  if (/\b(DROP|TRUNCATE|ALTER)\b/.test(upper)) return "destructive";
+  const stmts = splitStatementRanges(sql).map((r) => sql.slice(r.from, r.to).toUpperCase());
+  for (const s of stmts) {
+    if (/\bDELETE\b/.test(s) && !/\bWHERE\b/.test(s)) return "destructive";
+    if (/\bUPDATE\b/.test(s) && !/\bWHERE\b/.test(s)) return "destructive";
+  }
+  if (/\b(INSERT|UPDATE|DELETE|CREATE|REPLACE)\b/.test(upper)) return "write";
+  return "read";
+}

@@ -4,7 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from dbnote_types import ConnectionConfig, DriverKind
+from models import ConnectionConfig, DriverKind
 
 _DEFAULT_PORTS: dict[DriverKind, int] = {
     "sqlite": 0,

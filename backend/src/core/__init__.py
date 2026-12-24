@@ -4,15 +4,17 @@ import json
 import re
 from pathlib import Path
 
-from dbnote_core.driver_manager import DriverManager
-from dbnote_core.queries import QueryStore
-from dbnote_core.secrets import SecretVault
-from dbnote_core.jobs import JobManager
-from dbnote_core.sql_files import SqlFileStore
-from dbnote_core.transactions import TransactionManager
-from dbnote_drivers import cancel_active_query, with_driver
-from dbnote_sql import classify_sql_risk
-from dbnote_types import (
+from core.driver_manager import DriverManager
+from core.queries import QueryStore
+from core.secrets import SecretVault
+from core.jobs import JobManager
+from core.sql_files import SqlFileStore
+from core.tasks import TaskStore
+from core.transactions import TransactionManager
+from core.workspace import WorkspaceStore
+from drivers import cancel_active_query, with_driver
+from sql import classify_sql_risk
+from models import (
     ConnectionConfig,
     ConnectionGroup,
     NotebookLibrary,
@@ -38,7 +40,9 @@ __all__ = [
     "QueryStore",
     "SecretVault",
     "SqlFileStore",
+    "TaskStore",
     "TransactionManager",
+    "WorkspaceStore",
 ]
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")

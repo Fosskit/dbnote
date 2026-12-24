@@ -110,7 +110,7 @@ defineExpose({ refresh });
           </div>
           <button
             type="button"
-            class="px-2 py-0.5 rounded border border-rose-500/40 text-rose-300 hover:bg-rose-500/10 text-[10px] inline-flex items-center gap-1"
+            class="px-2 py-0.5 rounded border dbn-alert-error hover:opacity-90 text-[10px] inline-flex items-center gap-1"
             title="Cancel running queries &amp; rollback open transaction"
             @click="disconnectConnection(conn.connectionId)"
           >
@@ -151,8 +151,8 @@ defineExpose({ refresh });
                   class="px-1.5 py-0.5 rounded text-[10px] font-medium inline-flex items-center gap-1"
                   :class="
                     sess.status === 'running'
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'bg-amber-500/15 text-amber-300'
+                      ? 'dbn-alert-success'
+                      : 'dbn-alert-warning'
                   "
                 >
                   {{ sess.status === "running" ? "Running" : `Manual Tx (${sess.pendingStatements})` }}
@@ -173,7 +173,7 @@ defineExpose({ refresh });
                 <button
                   v-else-if="sess.kind === 'transaction'"
                   type="button"
-                  class="px-2 py-0.5 rounded border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 text-[10px] inline-flex items-center gap-1"
+                  class="px-2 py-0.5 rounded border dbn-alert-warning hover:opacity-90 text-[10px] inline-flex items-center gap-1"
                   @click="cancelSession(sess)"
                 >
                   <ShieldAlert class="w-2.5 h-2.5" /> Rollback &amp; Close

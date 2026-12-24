@@ -95,6 +95,70 @@ export interface TableColumnInfo {
   nullable: boolean;
   primaryKey: boolean;
   defaultValue?: string | null;
+  autoIncrement?: boolean;
+  extra?: string;
+  comment?: string | null;
+}
+
+export interface TableIndexInfo {
+  name: string;
+  columns: string[];
+  unique: boolean;
+  primary: boolean;
+  indexType?: string | null;
+}
+
+export interface TableForeignKeyInfo {
+  name: string;
+  column: string;
+  referencedTable: string;
+  referencedColumn: string;
+  onUpdate?: string | null;
+  onDelete?: string | null;
+}
+
+export interface TableTriggerInfo {
+  name: string;
+  timing: string;
+  event: string;
+  statement: string;
+}
+
+export interface TableDetails {
+  tableName: string;
+  database?: string | null;
+  ddl: string;
+  columns: TableColumnInfo[];
+  indexes: TableIndexInfo[];
+  foreignKeys: TableForeignKeyInfo[];
+  triggers: TableTriggerInfo[];
+}
+
+export interface TableAlterRequest {
+  action:
+    | "add_column"
+    | "drop_column"
+    | "modify_column"
+    | "add_index"
+    | "drop_index"
+    | "add_fk"
+    | "drop_fk"
+    | "drop_trigger";
+  database?: string | null;
+  columnName?: string | null;
+  newColumnName?: string | null;
+  dataType?: string | null;
+  nullable?: boolean;
+  defaultValue?: string | null;
+  indexName?: string | null;
+  indexColumns?: string[];
+  unique?: boolean;
+  fkName?: string | null;
+  fkColumn?: string | null;
+  refTable?: string | null;
+  refColumn?: string | null;
+  onDelete?: string | null;
+  triggerName?: string | null;
 }
 
 export interface TableRowsPage {
@@ -285,6 +349,10 @@ export interface ExcelNewColumnSpec {
   primaryKey: boolean;
   indexed: boolean;
   include: boolean;
+  autoIncrement?: boolean;
+  defaultValue?: string | null;
+  extra?: string;
+  comment?: string | null;
 }
 
 export interface ExcelColumnMapping {
@@ -395,6 +463,11 @@ export interface TableTransferRequest {
   strategy: TransferStrategy;
   autoIdPk?: boolean;
   batchSize?: number;
+  cloneSourceDdl?: boolean;
+  disableForeignKeys?: boolean;
+  disableUniqueChecks?: boolean;
+  insertIgnore?: boolean;
+  mode?: ExecutionMode;
   newColumns?: ExcelNewColumnSpec[];
   mappings?: ExcelColumnMapping[];
 }
@@ -409,7 +482,7 @@ export interface TransferResult {
 
 export interface BackgroundJob {
   id: string;
-  kind: "transfer" | "excel_import" | "query" | "export";
+  kind: "transfer" | "excel_import" | "query" | "export" | "backup" | "dump" | "task_list";
   title: string;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
   progress: number;
@@ -420,6 +493,8 @@ export interface BackgroundJob {
   finishedAt?: string | null;
   durationMs: number;
   queryId?: string | null;
+  taskKind?: TaskKind | null;
+  taskConfig?: Record<string, unknown> | null;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -467,6 +542,17 @@ export const api = {
       `/connections/${encodeURIComponent(connectionId)}/tables/${encodeURIComponent(tableName)}/columns${qs}`,
     );
   },
+  getTableDetails: (connectionId: string, tableName: string, database?: string) => {
+    const qs = database ? `?database=${encodeURIComponent(database)}` : "";
+    return request<TableDetails>(
+      `/connections/${encodeURIComponent(connectionId)}/tables/${encodeURIComponent(tableName)}/details${qs}`,
+    );
+  },
+  alterTable: (connectionId: string, tableName: string, req: TableAlterRequest) =>
+    request<{ ok: boolean; sql: string }>(
+      `/connections/${encodeURIComponent(connectionId)}/tables/${encodeURIComponent(tableName)}/alter`,
+      { method: "POST", body: JSON.stringify(req) },
+    ),
   getDdl: (connectionId: string, tableName: string, database?: string) => {
     const qs = database ? `?database=${encodeURIComponent(database)}` : "";
     return request<{ ddl: string }>(
@@ -621,4 +707,257 @@ export const api = {
   listJobs: () => request<BackgroundJob[]>("/jobs"),
   cancelJob: (jobId: string) => request<{ ok: boolean }>(`/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" }),
   clearFinishedJobs: () => request<{ removed: number }>("/jobs/finished", { method: "DELETE" }),
+
+  runMultiTransfer: (payload: MultiTransferRequest) =>
+    request<ToolRunResult>("/tools/transfer", { method: "POST", body: JSON.stringify(payload) }),
+  runExportTool: (payload: ExportToolRequest) =>
+    request<ToolRunResult>("/tools/export", { method: "POST", body: JSON.stringify(payload) }),
+  runBackupTool: (payload: BackupToolRequest) =>
+    request<ToolRunResult>("/tools/backup", { method: "POST", body: JSON.stringify(payload) }),
+  runDumpTool: (payload: DumpToolRequest) =>
+    request<ToolRunResult>("/tools/dump", { method: "POST", body: JSON.stringify(payload) }),
+
+  listTasks: () => request<SavedTask[]>("/tasks"),
+  createTask: (payload: SavedTaskCreate) =>
+    request<SavedTask>("/tasks", { method: "POST", body: JSON.stringify(payload) }),
+  updateTask: (taskId: string, payload: Partial<SavedTaskCreate>) =>
+    request<SavedTask>(`/tasks/${encodeURIComponent(taskId)}`, { method: "PUT", body: JSON.stringify(payload) }),
+  deleteTask: (taskId: string) =>
+    request<{ ok: boolean }>(`/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" }),
+  runTask: (taskId: string, payload?: { mode?: ExecutionMode; allowDestructive?: boolean }) =>
+    request<ToolRunResult>(`/tasks/${encodeURIComponent(taskId)}/run`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  listTaskLists: () => request<TaskList[]>("/task-lists"),
+  createTaskList: (payload: TaskListCreate) =>
+    request<TaskList>("/task-lists", { method: "POST", body: JSON.stringify(payload) }),
+  updateTaskList: (listId: string, payload: Partial<TaskListCreate>) =>
+    request<TaskList>(`/task-lists/${encodeURIComponent(listId)}`, { method: "PUT", body: JSON.stringify(payload) }),
+  deleteTaskList: (listId: string) =>
+    request<{ ok: boolean }>(`/task-lists/${encodeURIComponent(listId)}`, { method: "DELETE" }),
+  runTaskList: (listId: string, payload?: { mode?: ExecutionMode; allowDestructive?: boolean }) =>
+    request<ToolRunResult>(`/task-lists/${encodeURIComponent(listId)}/run`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  getWorkspace: () => request<WorkspaceState>("/workspace"),
+  saveWorkspace: (patch: Partial<WorkspaceState>) =>
+    request<WorkspaceState>("/workspace", { method: "PUT", body: JSON.stringify(patch) }),
+
+  getSystemVersion: () => request<SystemVersionInfo>("/system/version"),
+  checkForUpdate: (channel: "beta" | "stable" = "beta") =>
+    request<UpdateCheckResult>(`/system/check-update?channel=${encodeURIComponent(channel)}`),
+  downloadUpdate: (payload: { downloadUrl: string; assetName: string; sha256?: string | null }) =>
+    request<{ installerPath: string }>("/system/download-update", { method: "POST", body: JSON.stringify(payload) }),
+  applyUpdate: (installerPath: string) =>
+    request<{ ok: boolean; action: string; message: string }>("/system/apply-update", {
+      method: "POST",
+      body: JSON.stringify({ installerPath }),
+    }),
 };
+
+export interface SystemVersionInfo {
+  appName: string;
+  version: string;
+  platform: string;
+  frozen: boolean;
+  dataDir: string;
+  githubRepo: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  channel: "beta" | "stable";
+  updateAvailable: boolean;
+  latestVersion: string;
+  releaseNotes: string;
+  publishedAt?: string | null;
+  downloadUrl: string | null;
+  assetName: string | null;
+  sha256: string | null;
+  htmlUrl: string;
+}
+
+export interface WorkspaceState {
+  tabs: Array<Record<string, unknown>>;
+  activeTabId: string | null;
+  activeConnectionId: string | null;
+  layoutPanels: Array<Record<string, unknown>>;
+  layoutSizes: Record<string, number>;
+  explorerExpandedConns: string[];
+  explorerExpandedDbs: string[];
+  theme: Record<string, unknown>;
+}
+
+export type TaskKind = "transfer" | "export" | "import" | "backup" | "dump";
+export type ExecutionMode = "realtime" | "background";
+
+export type ScheduleType = "manual" | "interval" | "startup" | "daily" | "weekly" | "monthly" | "cron";
+
+export interface AutoExecuteConfig {
+  enabled: boolean;
+  scheduleType: ScheduleType;
+  intervalMinutes: number;
+  hour?: number;
+  minute?: number;
+  daysOfWeek?: number[];
+  daysOfMonth?: number[];
+  cronExpression?: string;
+}
+
+export interface SavedTask {
+  id: string;
+  name: string;
+  kind: TaskKind;
+  description: string;
+  config: Record<string, unknown>;
+  executionMode: ExecutionMode;
+  autoExecute: AutoExecuteConfig;
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt?: string | null;
+  lastStatus?: string | null;
+  lastMessage?: string | null;
+}
+
+export interface SavedTaskCreate {
+  name: string;
+  kind: TaskKind;
+  description?: string;
+  config: Record<string, unknown>;
+  executionMode?: ExecutionMode;
+  autoExecute?: AutoExecuteConfig;
+}
+
+export interface TaskListStep {
+  taskId: string;
+  enabled: boolean;
+  order: number;
+}
+
+export interface TaskList {
+  id: string;
+  name: string;
+  description: string;
+  stopOnError: boolean;
+  executionMode: ExecutionMode;
+  autoExecute: AutoExecuteConfig;
+  steps: TaskListStep[];
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt?: string | null;
+  lastStatus?: string | null;
+  lastMessage?: string | null;
+}
+
+export interface TaskListCreate {
+  name: string;
+  description?: string;
+  stopOnError?: boolean;
+  executionMode?: ExecutionMode;
+  autoExecute?: AutoExecuteConfig;
+  steps: TaskListStep[];
+}
+
+export interface ToolRunResult {
+  jobId: string;
+  status: string;
+  message: string;
+  outputPath?: string | null;
+  rowsProcessed: number;
+  details: string[];
+}
+
+export interface MultiTransferRequest {
+  sourceConnectionId: string;
+  sourceDatabase?: string;
+  tables: string[];
+  targetConnectionId: string;
+  targetDatabase?: string;
+  strategy: TransferStrategy;
+  tablePrefix?: string;
+  batchSize?: number;
+  disableForeignKeys?: boolean;
+  disableUniqueChecks?: boolean;
+  insertIgnore?: boolean;
+  allowDestructive?: boolean;
+  mode?: ExecutionMode;
+}
+
+export interface ExportToolRequest {
+  connectionId: string;
+  database?: string;
+  tables: string[];
+  sql?: string;
+  format: "csv" | "json" | "xlsx" | "sql";
+  outputPath: string;
+  includeHeaders?: boolean;
+  mode?: ExecutionMode;
+}
+
+export interface BackupDatabaseTarget {
+  database?: string | null;
+  allTables: boolean;
+  tables: string[];
+}
+
+export interface BackupToolRequest {
+  connectionId: string;
+  database?: string;
+  tables: string[];
+  databases?: BackupDatabaseTarget[];
+  outputPath: string;
+  outputMode?: "single_file" | "per_database";
+  compression?: "none" | "zip" | "gzip";
+  addTimestamp?: boolean;
+  includeCreateDatabase?: boolean;
+  includeSchema?: boolean;
+  includeData?: boolean;
+  dropBeforeCreate?: boolean;
+  ifNotExists?: boolean;
+  includeIndexes?: boolean;
+  includeTriggers?: boolean;
+  includeViews?: boolean;
+  includeRoutines?: boolean;
+  includeEvents?: boolean;
+  disableForeignKeys?: boolean;
+  singleTransaction?: boolean;
+  lockTables?: boolean;
+  insertMode?: "extended" | "single" | "insert_ignore" | "replace";
+  insertBatchSize?: number;
+  completeInserts?: boolean;
+  hexBlob?: boolean;
+  compressZip?: boolean;
+  mode?: ExecutionMode;
+}
+
+export interface DumpToolRequest {
+  connectionId: string;
+  database?: string;
+  tables: string[];
+  databases?: BackupDatabaseTarget[];
+  outputPath: string;
+  outputMode?: "single_file" | "per_database";
+  compression?: "none" | "zip" | "gzip";
+  addTimestamp?: boolean;
+  includeCreateDatabase?: boolean;
+  dropTable?: boolean;
+  createTable?: boolean;
+  ifNotExists?: boolean;
+  includeData?: boolean;
+  includeTriggers?: boolean;
+  includeViews?: boolean;
+  includeRoutines?: boolean;
+  includeEvents?: boolean;
+  insertBatchSize?: number;
+  insertMode?: "extended" | "single" | "insert_ignore" | "replace";
+  completeInserts?: boolean;
+  hexBlob?: boolean;
+  disableForeignKeys?: boolean;
+  singleTransaction?: boolean;
+  lockTables?: boolean;
+  mode?: ExecutionMode;
+}

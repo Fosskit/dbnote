@@ -18,7 +18,8 @@ if _BACKEND_SRC.is_dir() and str(_BACKEND_SRC) not in sys.path:
 import uvicorn
 import webview
 
-from dbnote_api import app, mount_frontend_dist
+from core.version import APP_NAME, APP_VERSION, get_bundle_dir, get_default_data_dir
+from api import DATA_DIR, app, mount_frontend_dist
 from win32_frame import apply_borderless_aero_snap, start_native_drag
 
 
@@ -92,7 +93,7 @@ def main() -> None:
                 sys.executable,
                 "-m",
                 "uvicorn",
-                "dbnote_api:app",
+                "api:app",
                 "--host",
                 "127.0.0.1",
                 "--port",
@@ -106,7 +107,7 @@ def main() -> None:
         )
         try:
             win = webview.create_window(
-                "DBNotebook v0.1.0 (Dev)",
+                f"{APP_NAME} v{APP_VERSION} (Dev)",
                 args.dev_url,
                 width=1280,
                 height=820,
@@ -121,7 +122,7 @@ def main() -> None:
             backend_proc.wait(timeout=5)
         return
 
-    dist_dir = _ROOT / "frontend" / "dist"
+    dist_dir = get_bundle_dir() / "frontend" / "dist"
     mount_frontend_dist(dist_dir)
 
     port = _find_free_port()
@@ -136,7 +137,7 @@ def main() -> None:
         time.sleep(0.05)
 
     win = webview.create_window(
-        "DBNotebook v0.1.0",
+        f"{APP_NAME} v{APP_VERSION}",
         f"http://127.0.0.1:{port}",
         width=1280,
         height=820,
@@ -145,7 +146,9 @@ def main() -> None:
     )
     window_api.bind(win)
     win.events.shown += lambda: apply_borderless_aero_snap(win)
-    webview.start()
+    webview_storage = DATA_DIR / "webview"
+    webview_storage.mkdir(parents=True, exist_ok=True)
+    webview.start(private_mode=False, storage_path=str(webview_storage))
     server.should_exit = True
 
 

@@ -157,7 +157,7 @@ const visibleRows = computed(() => {
       </button>
       <button
         type="button"
-        class="px-2.5 py-1 rounded border text-[11px] text-emerald-300"
+        class="px-2.5 py-1 rounded border text-[11px] dbn-text-success"
         :class="statusFilter === 'added' ? 'border-emerald-400 bg-emerald-500/20' : 'dbn-border dbn-elevated'"
         @click="statusFilter = 'added'"
       >
@@ -165,7 +165,7 @@ const visibleRows = computed(() => {
       </button>
       <button
         type="button"
-        class="px-2.5 py-1 rounded border text-[11px] text-rose-300"
+        class="px-2.5 py-1 rounded border text-[11px] dbn-text-danger"
         :class="statusFilter === 'removed' ? 'border-rose-400 bg-rose-500/20' : 'dbn-border dbn-elevated'"
         @click="statusFilter = 'removed'"
       >
@@ -173,7 +173,7 @@ const visibleRows = computed(() => {
       </button>
       <button
         type="button"
-        class="px-2.5 py-1 rounded border text-[11px] text-amber-300"
+        class="px-2.5 py-1 rounded border text-[11px] dbn-text-warning"
         :class="statusFilter === 'modified' ? 'border-amber-400 bg-amber-500/20' : 'dbn-border dbn-elevated'"
         @click="statusFilter = 'modified'"
       >
@@ -217,7 +217,7 @@ const visibleRows = computed(() => {
               v-for="cell in row.cells"
               :key="cell.col"
               class="px-2.5 py-1 max-w-[220px] truncate"
-              :class="row.status === 'modified' && cell.changed ? 'bg-amber-500/20 text-amber-200' : ''"
+              :class="row.status === 'modified' && cell.changed ? 'dbn-alert-warning' : ''"
             >
               <template v-if="row.status === 'modified' && cell.changed">
                 <span class="line-through opacity-60 mr-1">{{ cell.oldVal ?? "NULL" }}</span>

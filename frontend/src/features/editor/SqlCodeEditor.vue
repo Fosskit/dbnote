@@ -1,11 +1,26 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { EditorState, Compartment } from "@codemirror/state";
-import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { EditorState, EditorSelection, Compartment } from "@codemirror/state";
+import {
+  EditorView,
+  crosshairCursor,
+  drawSelection,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+  rectangularSelection,
+} from "@codemirror/view";
+import { copyLineDown, defaultKeymap, history, historyKeymap, toggleComment } from "@codemirror/commands";
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, startCompletion } from "@codemirror/autocomplete";
 import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
-import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import {
+  highlightSelectionMatches,
+  openSearchPanel,
+  searchKeymap,
+  selectNextOccurrence,
+  selectSelectionMatches,
+} from "@codemirror/search";
 import { linter, lintGutter, type Diagnostic } from "@codemirror/lint";
 import { sql, MySQL, SQLite, StandardSQL } from "@codemirror/lang-sql";
 import { Expand, RefreshCw, Sparkles, WrapText } from "lucide-vue-next";
@@ -25,11 +40,15 @@ const props = withDefaults(
     driver?: DriverKind;
     minHeight?: string;
     compact?: boolean;
+    showToolbar?: boolean;
+    flush?: boolean;
   }>(),
   {
     driver: "sqlite",
     minHeight: "150px",
     compact: false,
+    showToolbar: true,
+    flush: false,
   },
 );
 
@@ -111,6 +130,43 @@ function handleSelectStatement() {
   if (view) selectCurrentStatement(view);
 }
 
+function copyLineIfNoSelection(editorView: EditorView): boolean {
+  const sel = editorView.state.selection.main;
+  if (!sel.empty) return false;
+  const line = editorView.state.doc.lineAt(sel.head);
+  void navigator.clipboard?.writeText(`${line.text}\n`).catch(() => undefined);
+  return true;
+}
+
+function handleDuplicateLine() {
+  if (view) copyLineDown(view);
+}
+
+function handleToggleComment() {
+  if (view) toggleComment(view);
+}
+
+function handleOpenFind() {
+  if (view) openSearchPanel(view);
+}
+
+function addCursorVertical(editorView: EditorView, dir: -1 | 1): boolean {
+  const ranges = editorView.state.selection.ranges;
+  const newRanges = [...ranges];
+  for (const r of ranges) {
+    const line = editorView.state.doc.lineAt(r.head);
+    const col = r.head - line.from;
+    const targetLineNum = line.number + dir;
+    if (targetLineNum >= 1 && targetLineNum <= editorView.state.doc.lines) {
+      const targetLine = editorView.state.doc.line(targetLineNum);
+      const pos = Math.min(targetLine.to, targetLine.from + col);
+      newRanges.push(EditorSelection.cursor(pos));
+    }
+  }
+  editorView.dispatch({ selection: EditorSelection.create(newRanges, newRanges.length - 1) });
+  return true;
+}
+
 const sqlLinter = linter(
   async (editorView): Promise<Diagnostic[]> => {
     if (props.driver === "redis") return [];
@@ -177,6 +233,11 @@ onMounted(() => {
   const state = EditorState.create({
     doc: props.modelValue ?? "",
     extensions: [
+      EditorState.allowMultipleSelections.of(true),
+      drawSelection(),
+      rectangularSelection(),
+      crosshairCursor(),
+      EditorView.clickAddsSelectionRange.of((e) => e.altKey),
       lineNumbers(),
       highlightActiveLineGutter(),
       highlightActiveLine(),
@@ -205,6 +266,45 @@ onMounted(() => {
         {
           key: "Alt-ArrowUp",
           run: (v) => expandSmartSelection(v),
+        },
+        {
+          key: "Mod-c",
+          run: (v) => copyLineIfNoSelection(v),
+        },
+        {
+          key: "Mod-d",
+          preventDefault: true,
+          run: (v) => copyLineDown(v),
+        },
+        {
+          key: "Mod-/",
+          preventDefault: true,
+          run: (v) => toggleComment(v),
+        },
+        {
+          key: "Mod-Shift-d",
+          preventDefault: true,
+          run: selectNextOccurrence,
+        },
+        {
+          key: "Alt-j",
+          preventDefault: true,
+          run: selectNextOccurrence,
+        },
+        {
+          key: "Mod-Alt-d",
+          preventDefault: true,
+          run: selectSelectionMatches,
+        },
+        {
+          key: "Mod-Alt-ArrowUp",
+          preventDefault: true,
+          run: (v) => addCursorVertical(v, -1),
+        },
+        {
+          key: "Mod-Alt-ArrowDown",
+          preventDefault: true,
+          run: (v) => addCursorVertical(v, 1),
         },
         {
           key: "Mod-Shift-l",
@@ -288,13 +388,24 @@ defineExpose({
   format: handleFormat,
   runAtCursor: runAtCursorOrSelection,
   focus: focusEditor,
+  expandSelection: handleSmartExpand,
+  selectStatement: handleSelectStatement,
+  duplicateLine: handleDuplicateLine,
+  toggleComment: handleToggleComment,
+  openFind: handleOpenFind,
+  refreshSchema: refreshSchemaCache,
+  cachedTableCount,
+  refreshingSchema,
 });
 </script>
 
 <template>
-  <div class="flex flex-col rounded-md border dbn-border overflow-hidden dbn-input">
+  <div
+    class="flex flex-col overflow-hidden dbn-input"
+    :class="flush ? 'border-b dbn-border' : 'rounded-md border dbn-border'"
+  >
     <!-- Compact Editor Intelligence Bar -->
-    <div class="flex items-center justify-between px-2.5 py-1 border-b dbn-border dbn-panel text-[11px] dbn-muted">
+    <div v-if="showToolbar" class="flex items-center justify-between px-2.5 py-1 border-b dbn-border dbn-panel text-[11px] dbn-muted">
       <div class="flex items-center gap-2">
         <span class="font-mono uppercase text-[10px]">{{ driver }}</span>
         <span v-if="database" class="font-mono opacity-80">· {{ database }}</span>

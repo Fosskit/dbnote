@@ -118,6 +118,71 @@ class TableColumnInfo(CamelModel):
     nullable: bool = True
     primary_key: bool = False
     default_value: str | None = None
+    auto_increment: bool = False
+    extra: str = ""
+    comment: str | None = None
+
+
+class TableIndexInfo(CamelModel):
+    name: str
+    columns: list[str]
+    unique: bool = False
+    primary: bool = False
+    index_type: str | None = None
+
+
+class TableForeignKeyInfo(CamelModel):
+    name: str
+    column: str
+    referenced_table: str
+    referenced_column: str
+    on_update: str | None = None
+    on_delete: str | None = None
+
+
+class TableTriggerInfo(CamelModel):
+    name: str
+    timing: str
+    event: str
+    statement: str = ""
+
+
+class TableDetails(CamelModel):
+    table_name: str
+    database: str | None = None
+    ddl: str = ""
+    columns: list[TableColumnInfo] = []
+    indexes: list[TableIndexInfo] = []
+    foreign_keys: list[TableForeignKeyInfo] = []
+    triggers: list[TableTriggerInfo] = []
+
+
+class TableAlterRequest(CamelModel):
+    action: Literal[
+        "add_column",
+        "drop_column",
+        "modify_column",
+        "add_index",
+        "drop_index",
+        "add_fk",
+        "drop_fk",
+        "drop_trigger",
+    ]
+    database: str | None = None
+    column_name: str | None = None
+    new_column_name: str | None = None
+    data_type: str | None = None
+    nullable: bool = True
+    default_value: str | None = None
+    index_name: str | None = None
+    index_columns: list[str] = []
+    unique: bool = False
+    fk_name: str | None = None
+    fk_column: str | None = None
+    ref_table: str | None = None
+    ref_column: str | None = None
+    on_delete: str | None = None
+    trigger_name: str | None = None
 
 
 class TableRowsPage(CamelModel):
@@ -321,6 +386,10 @@ class ExcelNewColumnSpec(CamelModel):
     primary_key: bool = False
     indexed: bool = False
     include: bool = True
+    auto_increment: bool = False
+    default_value: str | None = None
+    extra: str = ""
+    comment: str | None = None
 
 
 class ExcelColumnMapping(CamelModel):
@@ -438,6 +507,11 @@ class TableTransferRequest(CamelModel):
     strategy: TransferStrategy = "create"
     auto_id_pk: bool = False
     batch_size: int = 500
+    clone_source_ddl: bool = False
+    disable_foreign_keys: bool = False
+    disable_unique_checks: bool = False
+    insert_ignore: bool = False
+    mode: Literal["realtime", "background"] = "realtime"
     new_columns: list[ExcelNewColumnSpec] = []
     mappings: list[ExcelColumnMapping] = []
 
@@ -452,7 +526,7 @@ class TransferResult(CamelModel):
 
 class BackgroundJob(CamelModel):
     id: str
-    kind: Literal["transfer", "excel_import", "query", "export"]
+    kind: Literal["transfer", "excel_import", "query", "export", "backup", "dump", "task_list"]
     title: str
     status: Literal["queued", "running", "completed", "failed", "cancelled"]
     progress: int = 0
@@ -463,3 +537,207 @@ class BackgroundJob(CamelModel):
     finished_at: str | None = None
     duration_ms: int = 0
     query_id: str | None = None
+    task_kind: Literal["transfer", "export", "import", "backup", "dump"] | None = None
+    task_config: dict[str, Any] | None = None
+
+
+TaskKind = Literal["transfer", "export", "import", "backup", "dump"]
+ExecutionMode = Literal["realtime", "background"]
+
+
+class AutoExecuteConfig(CamelModel):
+    enabled: bool = False
+    schedule_type: Literal["manual", "interval", "startup", "daily", "weekly", "monthly", "cron"] = "manual"
+    interval_minutes: int = 60
+    hour: int = 0
+    minute: int = 0
+    days_of_week: list[int] = []
+    days_of_month: list[int] = []
+    cron_expression: str = ""
+
+
+class SavedTask(CamelModel):
+    id: str
+    name: str
+    kind: TaskKind
+    description: str = ""
+    config: dict[str, Any] = {}
+    execution_mode: ExecutionMode = "background"
+    auto_execute: AutoExecuteConfig = AutoExecuteConfig()
+    created_at: str
+    updated_at: str
+    last_run_at: str | None = None
+    last_status: str | None = None
+    last_message: str | None = None
+
+
+class SavedTaskCreate(CamelModel):
+    name: str
+    kind: TaskKind
+    description: str = ""
+    config: dict[str, Any] = {}
+    execution_mode: ExecutionMode = "background"
+    auto_execute: AutoExecuteConfig = AutoExecuteConfig()
+
+
+class SavedTaskUpdate(CamelModel):
+    name: str | None = None
+    description: str | None = None
+    config: dict[str, Any] | None = None
+    execution_mode: ExecutionMode | None = None
+    auto_execute: AutoExecuteConfig | None = None
+
+
+class TaskListStep(CamelModel):
+    task_id: str
+    enabled: bool = True
+    order: int = 0
+
+
+class TaskList(CamelModel):
+    id: str
+    name: str
+    description: str = ""
+    stop_on_error: bool = True
+    execution_mode: ExecutionMode = "background"
+    auto_execute: AutoExecuteConfig = AutoExecuteConfig()
+    steps: list[TaskListStep] = []
+    created_at: str
+    updated_at: str
+    last_run_at: str | None = None
+    last_status: str | None = None
+    last_message: str | None = None
+
+
+class TaskListCreate(CamelModel):
+    name: str
+    description: str = ""
+    stop_on_error: bool = True
+    execution_mode: ExecutionMode = "background"
+    auto_execute: AutoExecuteConfig = AutoExecuteConfig()
+    steps: list[TaskListStep] = []
+
+
+class TaskListUpdate(CamelModel):
+    name: str | None = None
+    description: str | None = None
+    stop_on_error: bool | None = None
+    execution_mode: ExecutionMode | None = None
+    auto_execute: AutoExecuteConfig | None = None
+    steps: list[TaskListStep] | None = None
+
+
+class TaskRunRequest(CamelModel):
+    mode: ExecutionMode | None = None
+    allow_destructive: bool = False
+
+
+class ToolRunResult(CamelModel):
+    job_id: str
+    status: str
+    message: str
+    output_path: str | None = None
+    rows_processed: int = 0
+    details: list[str] = []
+
+
+class MultiTransferRequest(CamelModel):
+    source_connection_id: str
+    source_database: str | None = None
+    tables: list[str]
+    target_connection_id: str
+    target_database: str | None = None
+    strategy: TransferStrategy = "create"
+    table_prefix: str = ""
+    batch_size: int = 500
+    disable_foreign_keys: bool = False
+    disable_unique_checks: bool = False
+    insert_ignore: bool = False
+    allow_destructive: bool = False
+    mode: ExecutionMode = "background"
+
+
+class ExportToolRequest(CamelModel):
+    connection_id: str
+    database: str | None = None
+    tables: list[str] = []
+    sql: str | None = None
+    format: Literal["csv", "json", "xlsx", "sql"] = "csv"
+    output_path: str
+    include_headers: bool = True
+    mode: ExecutionMode = "background"
+
+
+class BackupDatabaseTarget(CamelModel):
+    database: str | None = None
+    all_tables: bool = True
+    tables: list[str] = []
+
+
+class BackupToolRequest(CamelModel):
+    connection_id: str
+    database: str | None = None
+    tables: list[str] = []
+    databases: list[BackupDatabaseTarget] = []
+    output_path: str
+    output_mode: Literal["single_file", "per_database"] = "single_file"
+    compression: Literal["none", "zip", "gzip"] = "zip"
+    add_timestamp: bool = True
+    include_create_database: bool = True
+    include_schema: bool = True
+    include_data: bool = True
+    drop_before_create: bool = True
+    if_not_exists: bool = False
+    include_indexes: bool = True
+    include_triggers: bool = True
+    include_views: bool = True
+    include_routines: bool = False
+    include_events: bool = False
+    disable_foreign_keys: bool = True
+    single_transaction: bool = True
+    lock_tables: bool = False
+    insert_mode: Literal["extended", "single", "insert_ignore", "replace"] = "extended"
+    insert_batch_size: int = 200
+    complete_inserts: bool = True
+    hex_blob: bool = True
+    compress_zip: bool = True
+    mode: ExecutionMode = "background"
+
+
+class DumpToolRequest(CamelModel):
+    connection_id: str
+    database: str | None = None
+    tables: list[str] = []
+    databases: list[BackupDatabaseTarget] = []
+    output_path: str
+    output_mode: Literal["single_file", "per_database"] = "single_file"
+    compression: Literal["none", "zip", "gzip"] = "none"
+    add_timestamp: bool = False
+    include_create_database: bool = True
+    drop_table: bool = True
+    create_table: bool = True
+    if_not_exists: bool = False
+    include_data: bool = True
+    include_triggers: bool = True
+    include_views: bool = True
+    include_routines: bool = False
+    include_events: bool = False
+    insert_batch_size: int = 200
+    insert_mode: Literal["extended", "single", "insert_ignore", "replace"] = "extended"
+    complete_inserts: bool = True
+    hex_blob: bool = True
+    disable_foreign_keys: bool = True
+    single_transaction: bool = False
+    lock_tables: bool = False
+    mode: ExecutionMode = "background"
+
+
+class WorkspaceState(CamelModel):
+    tabs: list[dict[str, Any]] = []
+    active_tab_id: str | None = None
+    active_connection_id: str | None = None
+    layout_panels: list[dict[str, Any]] = []
+    layout_sizes: dict[str, int] = {}
+    explorer_expanded_conns: list[str] = []
+    explorer_expanded_dbs: list[str] = []
+    theme: dict[str, Any] = {}

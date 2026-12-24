@@ -514,14 +514,14 @@ async function handleSave() {
           class="rounded border px-3 py-2"
           :class="
             testResult.ok
-              ? 'border-emerald-800 bg-emerald-950/40 text-emerald-300'
-              : 'border-red-800 bg-red-950/50 text-red-300'
+              ? 'dbn-alert-success'
+              : 'dbn-alert-error'
           "
         >
           {{ testResult.message }} ({{ testResult.latencyMs }} ms)
         </div>
 
-        <div v-if="error" class="rounded border border-red-800 bg-red-950/50 px-3 py-2 text-red-300">
+        <div v-if="error" class="rounded border dbn-alert-error px-3 py-2">
           {{ error }}
         </div>
 

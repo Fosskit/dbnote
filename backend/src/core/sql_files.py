@@ -5,7 +5,7 @@ import shutil
 import uuid
 from pathlib import Path
 
-from dbnote_types import AttachedFolder, ContentSearchMatch, SqlFileNode
+from models import AttachedFolder, ContentSearchMatch, SqlFileNode
 
 
 class SqlFileStore:

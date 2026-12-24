@@ -57,6 +57,13 @@ const strategy = ref<TransferStrategy>("create");
 const targetTableInput = ref("");
 const existingTargetTable = ref("");
 const autoIdPk = ref(false);
+const cloneSourceDdl = ref(true);
+const sourceTableDdl = ref<string | null>(null);
+const batchSize = ref(500);
+const advancedOpen = ref(false);
+const disableForeignKeys = ref(false);
+const disableUniqueChecks = ref(false);
+const insertIgnore = ref(false);
 
 const inferred = ref<ExcelColumnSuggestion[]>([]);
 const newColumns = ref<ExcelNewColumnSpec[]>([]);
@@ -64,14 +71,23 @@ const mappings = ref<ExcelColumnMapping[]>([]);
 const activeSubTab = ref<"columns" | "ddl">("columns");
 
 const transferring = ref(false);
+const prodConfirmed = ref(false);
 const errorMsg = ref<string | null>(null);
 const result = ref<TransferResult | null>(null);
+
+const isTargetProd = computed(() => selectedConnection.value?.environment === "prod");
 
 const sqlConnections = computed(() => props.connections.filter((c) => c.driver !== "redis"));
 const selectedConnection = computed(
   () => sqlConnections.value.find((c) => c.id === targetConnectionId.value) ?? null,
 );
 const currentDriver = computed<DriverKind>(() => selectedConnection.value?.driver ?? "mariadb");
+const sourceDriver = computed<DriverKind | null>(() => {
+  const cid = props.source?.sourceConnectionId;
+  if (!cid) return null;
+  return props.connections.find((c) => c.id === cid)?.driver ?? null;
+});
+const isSameDriver = computed(() => props.source?.kind === "table" && sourceDriver.value === currentDriver.value);
 
 const isCreateStrategy = computed(() => strategy.value === "create" || strategy.value === "drop_create");
 
@@ -93,43 +109,99 @@ const existingColOptions = computed<SelectOption<string>[]>(() => [
   })),
 ]);
 
-const strategyOptions = computed<SelectOption<string>[]>(() => [
-  { value: "create", label: "Create New Table", hint: "Creates a brand new table" },
-  { value: "drop_create", label: "Drop + Create (Safe Backup)", hint: "Backs up existing table first" },
-  { value: "append", label: "Append (Insert)", hint: "Inserts into existing table" },
-  { value: "truncate_insert", label: "Truncate + Insert", hint: "Clears existing rows, then inserts" },
-  {
-    value: "replace",
-    label: "Replace (Upsert)",
-    hint: currentDriver.value === "clickhouse" ? "Unsupported on ClickHouse" : "REPLACE INTO by key",
-    disabled: currentDriver.value === "clickhouse",
-  },
-]);
+const existingTableSet = computed(() => new Set(existingTables.value.map((t) => t.toLowerCase())));
+
+const targetTableExists = computed(() => {
+  const name = targetTableInput.value.trim().toLowerCase();
+  return name.length > 0 && existingTableSet.value.has(name);
+});
+
+function suggestUniqueTableName(base: string): string {
+  const clean = base.trim() || "table_copy";
+  if (!existingTableSet.value.has(clean.toLowerCase())) return clean;
+  const copy1 = `${clean}_copy`;
+  if (!existingTableSet.value.has(copy1.toLowerCase())) return copy1;
+  let idx = 2;
+  while (existingTableSet.value.has(`${copy1}_${idx}`.toLowerCase()) && idx < 100) {
+    idx += 1;
+  }
+  return `${copy1}_${idx}`;
+}
+
+const suggestedUniqueName = computed(() => suggestUniqueTableName(targetTableInput.value.trim() || props.source?.sourceTable || "table"));
+
+const matchedColumnCount = computed(() => mappings.value.filter((m) => m.targetColumn.trim().length > 0).length);
+
+const strategyOptions = computed<SelectOption<string>[]>(() => {
+  const noExisting = existingTables.value.length === 0;
+  return [
+    {
+      value: "create",
+      label: "Create New Table",
+      hint: targetTableExists.value ? "Disabled: table already exists" : "Creates a brand new table",
+      disabled: targetTableExists.value,
+    },
+    {
+      value: "drop_create",
+      label: "Drop + Create (Safe Backup)",
+      hint: targetTableExists.value ? "Backs up existing table first" : "Creates new table",
+    },
+    {
+      value: "append",
+      label: "Append (Insert)",
+      hint: noExisting ? "No existing tables in target DB" : "Inserts into existing table",
+      disabled: noExisting,
+    },
+    {
+      value: "truncate_insert",
+      label: "Truncate + Insert",
+      hint: noExisting ? "No existing tables in target DB" : "Clears existing rows, then inserts",
+      disabled: noExisting,
+    },
+    {
+      value: "replace",
+      label: "Replace (Upsert)",
+      hint:
+        currentDriver.value === "clickhouse"
+          ? "Unsupported on ClickHouse"
+          : noExisting
+            ? "No existing tables in target DB"
+            : "REPLACE INTO by key",
+      disabled: currentDriver.value === "clickhouse" || noExisting,
+    },
+  ];
+});
 
 const dataTypeOptions = computed<SelectOption<string>[]>(() => {
-  if (currentDriver.value === "sqlite") {
-    return ["INTEGER", "REAL", "TEXT", "NUMERIC", "BLOB"].map((t) => ({ value: t, label: t }));
+  const base =
+    currentDriver.value === "sqlite"
+      ? ["INTEGER", "REAL", "TEXT", "NUMERIC", "BLOB"]
+      : currentDriver.value === "clickhouse"
+        ? ["Int64", "Int32", "Float64", "Bool", "Date", "DateTime", "String"]
+        : [
+            "INT",
+            "BIGINT",
+            "BIGINT UNSIGNED",
+            "DOUBLE",
+            "DECIMAL(18,4)",
+            "BOOLEAN",
+            "TINYINT(1)",
+            "DATE",
+            "DATETIME",
+            "TIMESTAMP",
+            "VARCHAR(64)",
+            "VARCHAR(100)",
+            "VARCHAR(255)",
+            "VARCHAR(500)",
+            "TEXT",
+          ];
+  const seen = new Set(base);
+  for (const col of newColumns.value) {
+    if (col.dataType && !seen.has(col.dataType)) {
+      seen.add(col.dataType);
+    }
   }
-  if (currentDriver.value === "clickhouse") {
-    return ["Int64", "Int32", "Float64", "Bool", "Date", "DateTime", "String"].map((t) => ({
-      value: t,
-      label: t,
-    }));
-  }
-  return [
-    "INT",
-    "BIGINT",
-    "DOUBLE",
-    "DECIMAL(18,4)",
-    "BOOLEAN",
-    "DATE",
-    "DATETIME",
-    "VARCHAR(64)",
-    "VARCHAR(100)",
-    "VARCHAR(255)",
-    "VARCHAR(500)",
-    "TEXT",
-  ].map((t) => ({ value: t, label: t }));
+  return Array.from(seen).map((t) => ({ value: t, label: t }));
 });
 
 function autoMatchMappings() {
@@ -143,6 +215,50 @@ function autoMatchMappings() {
 
 async function loadSourceInference() {
   if (!props.source) return;
+  sourceTableDdl.value = null;
+
+  if (props.source.kind === "table" && props.source.sourceConnectionId && props.source.sourceTable) {
+    try {
+      const details = await api.getTableDetails(
+        props.source.sourceConnectionId,
+        props.source.sourceTable,
+        props.source.sourceDatabase ?? undefined,
+      );
+      sourceTableDdl.value = details.ddl || null;
+      if (details.columns.length > 0 && isSameDriver.value) {
+        const indexedCols = new Set(
+          details.indexes.filter((idx) => !idx.primary).flatMap((idx) => idx.columns),
+        );
+        inferred.value = details.columns.map((c, idx) => ({
+          sourceIndex: idx,
+          sourceName: c.name,
+          targetName: c.name,
+          inferredType: c.dataType,
+          nullable: c.nullable,
+          sampleValues: [],
+        }));
+        newColumns.value = details.columns.map((c, idx) => ({
+          sourceIndex: idx,
+          sourceName: c.name,
+          targetName: c.name,
+          dataType: c.dataType,
+          nullable: c.nullable,
+          primaryKey: c.primaryKey,
+          indexed: indexedCols.has(c.name),
+          include: true,
+          autoIncrement: !!c.autoIncrement,
+          defaultValue: c.defaultValue ?? null,
+          extra: c.extra ?? "",
+          comment: c.comment ?? null,
+        }));
+        autoMatchMappings();
+        return;
+      }
+    } catch {
+      // Fallback to row inference below
+    }
+  }
+
   let cols = props.source.columns;
   let sampleRows = props.source.rows;
 
@@ -177,6 +293,10 @@ async function loadSourceInference() {
     primaryKey: false,
     indexed: false,
     include: true,
+    autoIncrement: false,
+    defaultValue: null,
+    extra: "",
+    comment: null,
   }));
   autoMatchMappings();
 }
@@ -203,6 +323,7 @@ watch(
 );
 
 watch(targetConnectionId, async (cid) => {
+  prodConfirmed.value = false;
   databases.value = [];
   existingTables.value = [];
   existingColumns.value = [];
@@ -230,10 +351,35 @@ watch(targetDatabase, async (db) => {
   try {
     const tbls = await api.listTables(targetConnectionId.value, db);
     existingTables.value = tbls;
-    const match = props.source?.sourceTable && tbls.find((t) => t.toLowerCase() === props.source!.sourceTable!.toLowerCase());
+    const baseName = props.source?.sourceTable || "query_export";
+    const match = tbls.find((t) => t.toLowerCase() === baseName.toLowerCase());
     existingTargetTable.value = match || tbls[0] || "";
+
+    const sameDb =
+      props.source?.kind === "table" &&
+      targetConnectionId.value === props.source.sourceConnectionId &&
+      db === props.source.sourceDatabase;
+
+    if (sameDb) {
+      targetTableInput.value = suggestUniqueTableName(`${baseName}_copy`);
+      strategy.value = "create";
+    } else if (match) {
+      targetTableInput.value = match;
+      if (strategy.value === "create") {
+        strategy.value = "drop_create";
+      }
+    } else {
+      targetTableInput.value = baseName;
+      strategy.value = "create";
+    }
   } catch {
     existingTables.value = [];
+  }
+});
+
+watch(targetTableExists, (exists) => {
+  if (exists && strategy.value === "create") {
+    strategy.value = "drop_create";
   }
 });
 
@@ -266,6 +412,18 @@ const resolvedTargetTable = computed(() =>
 
 const generatedDdl = computed(() => {
   const tbl = resolvedTargetTable.value || "target_table";
+  if (isSameDriver.value && cloneSourceDdl.value && sourceTableDdl.value) {
+    const qTarget =
+      currentDriver.value === "sqlite"
+        ? `"${tbl}"`
+        : targetDatabase.value
+          ? `\`${targetDatabase.value}\`.\`${tbl}\``
+          : `\`${tbl}\``;
+    return sourceTableDdl.value.replace(
+      /^(\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?)(?:[`"][^`"]+[`"]\s*\.\s*)?[`"]?[^`"\s(]+[`"]?/i,
+      `$1${qTarget}`,
+    );
+  }
   const included = newColumns.value.filter((c) => c.include && c.targetName.trim());
   const lines: string[] = [];
   if (autoIdPk.value) {
@@ -279,7 +437,9 @@ const generatedDdl = computed(() => {
   for (const c of included) {
     const q = currentDriver.value === "sqlite" ? `"${c.targetName}"` : `\`${c.targetName}\``;
     const nullSql = c.nullable && !c.primaryKey ? " NULL" : " NOT NULL";
-    lines.push(`  ${q} ${c.dataType}${nullSql}`);
+    const aiSql = c.autoIncrement && !autoIdPk.value ? (currentDriver.value === "sqlite" ? " AUTOINCREMENT" : " AUTO_INCREMENT") : "";
+    const defSql = c.defaultValue != null && !c.autoIncrement ? ` DEFAULT ${c.defaultValue}` : "";
+    lines.push(`  ${q} ${c.dataType}${nullSql}${defSql}${aiSql}`);
   }
   if (autoIdPk.value && currentDriver.value !== "sqlite") {
     lines.push("  PRIMARY KEY (`id`)");
@@ -296,6 +456,8 @@ const generatedDdl = computed(() => {
 
 const canExecute = computed(() => {
   if (!props.source || !targetConnectionId.value || !resolvedTargetTable.value || transferring.value) return false;
+  if (strategy.value === "create" && targetTableExists.value) return false;
+  if (isTargetProd.value && !prodConfirmed.value) return false;
   if (isCreateStrategy.value) {
     return newColumns.value.some((c) => c.include && c.targetName.trim().length > 0);
   }
@@ -318,6 +480,12 @@ async function runTransfer() {
         targetTable: resolvedTargetTable.value,
         strategy: strategy.value,
         autoIdPk: isCreateStrategy.value ? autoIdPk.value : false,
+        batchSize: batchSize.value,
+        cloneSourceDdl: isCreateStrategy.value && isSameDriver.value && cloneSourceDdl.value,
+        disableForeignKeys: disableForeignKeys.value,
+        disableUniqueChecks: disableUniqueChecks.value,
+        insertIgnore: insertIgnore.value,
+        mode: "background",
         newColumns: isCreateStrategy.value ? newColumns.value : [],
         mappings: isCreateStrategy.value ? [] : mappings.value,
       });
@@ -339,6 +507,7 @@ async function runTransfer() {
       database: targetDatabase.value || undefined,
       tableName: result.value.tableName,
     });
+    emit("close");
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : String(err);
   } finally {
@@ -400,6 +569,50 @@ async function runTransfer() {
           </div>
         </div>
 
+        <!-- Intelligent Suggestions Banner -->
+        <div
+          v-if="isCreateStrategy && targetTableExists"
+          class="flex items-center justify-between gap-2 rounded-md border dbn-alert-warning px-3 py-1.5 text-[11px] flex-shrink-0"
+        >
+          <span>
+            Table <strong class="font-mono">{{ targetTableInput }}</strong> already exists in
+            <strong class="font-mono">{{ targetDatabase || 'target' }}</strong> — <strong>Create New Table</strong> is disabled.
+          </span>
+          <div class="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[10px] hover:opacity-90"
+              @click="targetTableInput = suggestedUniqueName; strategy = 'create'"
+            >
+              Rename to {{ suggestedUniqueName }}
+            </button>
+            <button
+              type="button"
+              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[10px] hover:opacity-90"
+              @click="existingTargetTable = existingTables.find((t) => t.toLowerCase() === targetTableInput.trim().toLowerCase()) || existingTargetTable; strategy = 'append'"
+            >
+              Append Rows
+            </button>
+            <button
+              v-if="currentDriver !== 'clickhouse'"
+              type="button"
+              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[10px] hover:opacity-90"
+              @click="existingTargetTable = existingTables.find((t) => t.toLowerCase() === targetTableInput.trim().toLowerCase()) || existingTargetTable; strategy = 'replace'"
+            >
+              Replace (Upsert)
+            </button>
+          </div>
+        </div>
+        <div
+          v-else-if="!isCreateStrategy && existingColumns.length > 0"
+          class="flex items-center justify-between gap-2 rounded-md border dbn-border dbn-elevated px-3 py-1.5 text-[11px] dbn-muted flex-shrink-0"
+        >
+          <span>
+            Auto-matched <strong class="font-mono">{{ matchedColumnCount }} / {{ mappings.length }}</strong> columns to
+            <strong class="font-mono">{{ existingTargetTable }}</strong>.
+          </span>
+        </div>
+
         <!-- Sub-tabs -->
         <div class="flex items-center justify-between flex-shrink-0">
           <div class="flex items-center gap-1">
@@ -421,9 +634,33 @@ async function runTransfer() {
               CREATE TABLE SQL
             </button>
           </div>
-          <div v-if="isCreateStrategy && activeSubTab === 'columns'" class="flex items-center gap-3">
-            <AppCheckbox v-model="autoIdPk" label="Auto-increment 'id' Primary Key" />
+          <div class="flex items-center gap-3 flex-wrap">
+            <AppCheckbox
+              v-if="isCreateStrategy && activeSubTab === 'columns' && isSameDriver && sourceTableDdl"
+              v-model="cloneSourceDdl"
+              label="Clone exact source DDL (unsigned, auto_increment, default, engine, indexes)"
+            />
+            <AppCheckbox v-if="isCreateStrategy && activeSubTab === 'columns' && !(isSameDriver && cloneSourceDdl && sourceTableDdl)" v-model="autoIdPk" label="Auto-increment 'id' Primary Key" />
+            <button
+              type="button"
+              class="px-2.5 py-1 rounded border text-[11px] transition-colors"
+              :class="advancedOpen ? 'dbn-accent-active' : 'dbn-border dbn-elevated hover:opacity-90'"
+              @click="advancedOpen = !advancedOpen"
+            >
+              Advanced Options
+            </button>
           </div>
+        </div>
+
+        <!-- Collapsible Advanced Options -->
+        <div v-if="advancedOpen" class="p-2.5 rounded-lg border dbn-border dbn-elevated flex items-center gap-4 flex-wrap text-[11px] flex-shrink-0">
+          <label class="inline-flex items-center gap-1.5 dbn-muted">
+            <span>Batch Size</span>
+            <input v-model.number="batchSize" type="number" min="50" max="50000" class="w-20 rounded border dbn-input px-2 py-0.5 text-xs font-mono" />
+          </label>
+          <AppCheckbox v-if="currentDriver !== 'clickhouse'" v-model="disableForeignKeys" label="Disable Foreign Key Checks" />
+          <AppCheckbox v-if="currentDriver === 'mariadb' || currentDriver === 'mysql'" v-model="disableUniqueChecks" label="Disable Unique Checks" />
+          <AppCheckbox v-if="currentDriver !== 'clickhouse' && strategy !== 'replace'" v-model="insertIgnore" label="INSERT IGNORE (skip duplicate keys)" />
         </div>
 
         <!-- Columns / Mapping / DDL -->
@@ -435,9 +672,11 @@ async function runTransfer() {
                 <th class="px-2.5 py-2">Source Column</th>
                 <th class="px-2.5 py-2 w-48">Target Column</th>
                 <th class="px-2.5 py-2 w-44">Data Type</th>
-                <th class="px-2.5 py-2 w-16 text-center">Null</th>
-                <th class="px-2.5 py-2 w-16 text-center">PK</th>
-                <th class="px-2.5 py-2 w-16 text-center">Index</th>
+                <th class="px-2.5 py-2 w-14 text-center">Null</th>
+                <th class="px-2.5 py-2 w-14 text-center">PK</th>
+                <th class="px-2.5 py-2 w-14 text-center">AI</th>
+                <th class="px-2.5 py-2 w-14 text-center">Index</th>
+                <th class="px-2.5 py-2 w-36">Default / Extra</th>
               </tr>
             </thead>
             <tbody>
@@ -451,7 +690,7 @@ async function runTransfer() {
                 <td class="px-2.5 py-2">
                   <div class="font-medium">{{ col.sourceName }}</div>
                   <div class="text-[10px] dbn-muted truncate max-w-[260px]">
-                    {{ inferred[col.sourceIndex]?.sampleValues.join(" · ") || "" }}
+                    {{ col.comment || inferred[col.sourceIndex]?.sampleValues.join(" · ") || "" }}
                   </div>
                 </td>
                 <td class="px-2.5 py-2">
@@ -470,7 +709,13 @@ async function runTransfer() {
                   </div>
                 </td>
                 <td class="px-2.5 py-2 text-center">
+                  <div class="inline-flex"><AppCheckbox :model-value="!!col.autoIncrement" :disabled="!col.include" @update:model-value="col.autoIncrement = $event" /></div>
+                </td>
+                <td class="px-2.5 py-2 text-center">
                   <div class="inline-flex"><AppCheckbox v-model="col.indexed" :disabled="!col.include || col.primaryKey" /></div>
+                </td>
+                <td class="px-2.5 py-2 text-[11px] font-mono dbn-muted truncate max-w-[160px]" :title="col.extra || col.defaultValue || ''">
+                  {{ col.defaultValue ?? '' }} {{ col.extra || '' }}
                 </td>
               </tr>
             </tbody>
@@ -497,8 +742,18 @@ async function runTransfer() {
         </div>
 
         <div
+          v-if="isTargetProd"
+          class="flex items-center justify-between gap-2 rounded-md border dbn-alert-error px-3 py-2 flex-shrink-0"
+        >
+          <span>
+            <strong>PRODUCTION TARGET:</strong> Writing to <strong>{{ selectedConnection?.name }}</strong>. Double-check target table &amp; mode.
+          </span>
+          <AppCheckbox v-model="prodConfirmed" label="Confirm PRODUCTION transfer" />
+        </div>
+
+        <div
           v-if="errorMsg"
-          class="flex items-center gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 text-rose-300 px-3 py-2 flex-shrink-0"
+          class="flex items-center gap-2 rounded-md border dbn-alert-error px-3 py-2 flex-shrink-0"
         >
           <AlertCircle class="w-4 h-4 flex-shrink-0" />
           <span class="truncate">{{ errorMsg }}</span>
@@ -506,7 +761,7 @@ async function runTransfer() {
 
         <div
           v-if="result"
-          class="flex items-center justify-between gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 px-3 py-2 flex-shrink-0"
+          class="flex items-center justify-between gap-2 rounded-md border dbn-alert-success px-3 py-2 flex-shrink-0"
         >
           <div class="flex items-center gap-2">
             <CheckCircle2 class="w-4 h-4 flex-shrink-0" />

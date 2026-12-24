@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from dbnote_types import SavedQuery
+from models import SavedQuery
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 

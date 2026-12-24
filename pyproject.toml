@@ -1,7 +1,7 @@
 [project]
 name = "dbnote"
-version = "0.1.0"
-description = "DBNotebook — Python-powered database explorer, query console, and SQL notebook"
+version = "0.2.0b1"
+description = "DBNote — Python-powered database explorer, query console, and SQL notebook"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115.0",

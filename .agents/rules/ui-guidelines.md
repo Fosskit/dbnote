@@ -7,7 +7,7 @@ description: UI design system, component standards, and desktop UX guidelines fo
 ## 1. Visual System & Brand Identity
 - **Product Name**: Always use **DBNotebook** (never DBX or third-party product names).
 - **Theme**: Every component must support **Light & Dark mode**, **Base Gray** (`neutral` / `zinc` / `slate` / `stone`), and **Accent Color**. **Never** hardcode `bg-zinc-*`, `bg-slate-*`, `text-zinc-*`, `text-slate-*`, `border-zinc-*`, or `bg-blue-*` for surfaces, borders, text, or primary buttons—always use `dbn-canvas`, `dbn-rail`, `dbn-panel`, `dbn-elevated`, `dbn-input`, `dbn-border`, `dbn-muted`, `dbn-accent-btn`, and `dbn-accent-active`.
-- **Icons**: Use `AppIcon` (`frontend/src/components/ui/AppIcon.vue`) for semantic icons so all 5 icon sets (`lucide`, `mdi`, `heroicons`, `fa6-solid`, `solar`) apply consistently.
+- **Icons**: **Always** use `<AppIcon>` (`frontend/src/components/ui/AppIcon.vue`) for all UI, tab, toolbar, tree, and context-menu icons (never import raw `lucide-vue-next` icons for semantic concepts) so all 5 icon sets (`lucide`, `mdi`, `heroicons`, `fa6-solid`, `solar`) and color themes apply consistently everywhere. Adding a new semantic icon means adding it to `AppIconName` and `ICON_MAP` in `AppIcon.vue` across all 5 sets.
 - **Density**: Compact desktop density (`text-xs` / `12px` for trees, tables, toolbars, and form controls; `font-mono` for SQL, column types, and cell values).
 
 ## 2. Interaction & Controls

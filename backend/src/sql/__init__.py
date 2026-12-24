@@ -4,7 +4,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
-from dbnote_types import DriverKind, SqlDiagnostic, SqlRiskLevel
+from models import DriverKind, SqlDiagnostic, SqlRiskLevel
 
 _DIALECT_MAP: dict[DriverKind, str] = {
     "sqlite": "sqlite",
@@ -44,17 +44,22 @@ def classify_sql_risk(sql: str, driver: DriverKind = "sqlite") -> SqlRiskLevel:
         upper = sql.upper()
         if any(kw in upper for kw in ("DROP ", "TRUNCATE ", "ALTER ")):
             return "destructive"
-        if any(kw in upper for kw in ("INSERT ", "UPDATE ", "DELETE ", "CREATE ")):
+        if ("DELETE " in upper or "UPDATE " in upper) and "WHERE " not in upper:
+            return "destructive"
+        if any(kw in upper for kw in ("INSERT ", "UPDATE ", "DELETE ", "CREATE ", "REPLACE ")):
             return "write"
         return "read"
 
+    truncate_cls = getattr(exp, "TruncateTable", None)
     highest: SqlRiskLevel = "read"
     for stmt in statements:
         if stmt is None:
             continue
-        if isinstance(stmt, (exp.Drop, exp.Alter)):
+        if isinstance(stmt, (exp.Drop, exp.Alter)) or (truncate_cls and isinstance(stmt, truncate_cls)):
             return "destructive"
         if isinstance(stmt, exp.Delete) and stmt.args.get("where") is None:
+            return "destructive"
+        if isinstance(stmt, exp.Update) and stmt.args.get("where") is None:
             return "destructive"
         if isinstance(stmt, (exp.Insert, exp.Update, exp.Delete, exp.Create)):
             highest = "write"

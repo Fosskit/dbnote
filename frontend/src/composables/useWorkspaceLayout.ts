@@ -1,6 +1,6 @@
 import { reactive, ref, watch } from "vue";
 
-export type PanelId = "explorer" | "queries" | "notebooks" | "sql-files" | "active-connections" | "snapshots" | "jobs";
+export type PanelId = "explorer" | "queries" | "notebooks" | "sql-files" | "active-connections" | "snapshots";
 export type DockZone = "left" | "inner-left" | "inner-right" | "right" | "inner-bottom" | "bottom";
 
 export interface PanelPlacement {
@@ -30,7 +30,6 @@ const DEFAULT_PANELS: PanelPlacement[] = [
   { id: "sql-files", title: "File Explorer", visible: true, zone: "right", weight: 1 },
   { id: "active-connections", title: "Active Sessions", visible: false, zone: "bottom", weight: 1 },
   { id: "snapshots", title: "Snapshots", visible: false, zone: "left", weight: 1 },
-  { id: "jobs", title: "Jobs & Transfers", visible: false, zone: "bottom", weight: 1 },
 ];
 
 function loadInitialPanels(): PanelPlacement[] {
@@ -123,6 +122,27 @@ export function useWorkspaceLayout() {
     zoneSizes[zone] = Math.round(Math.min(max, Math.max(min, size)));
   }
 
+  function hydrateLayout(savedPanels?: Array<Record<string, unknown>>, savedSizes?: Record<string, number>): void {
+    if (Array.isArray(savedPanels) && savedPanels.length > 0) {
+      const byId = new Map(savedPanels.map((p) => [String(p.id), p]));
+      for (const p of panels) {
+        const s = byId.get(p.id);
+        if (s) {
+          p.visible = Boolean(s.visible);
+          if (typeof s.zone === "string") p.zone = s.zone as DockZone;
+          if (typeof s.weight === "number" && s.weight > 0) p.weight = s.weight;
+        }
+      }
+    }
+    if (savedSizes && typeof savedSizes === "object") {
+      for (const [z, v] of Object.entries(savedSizes)) {
+        if (typeof v === "number" && z in zoneSizes) {
+          zoneSizes[z as DockZone] = v;
+        }
+      }
+    }
+  }
+
   return {
     panels,
     zoneSizes,
@@ -134,5 +154,6 @@ export function useWorkspaceLayout() {
     setZoneSize,
     startDrag,
     endDrag,
+    hydrateLayout,
   };
 }

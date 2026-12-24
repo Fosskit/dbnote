@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
-import { BookOpen, Check, Copy, Minus, Play, RotateCcw, Save, Square, X } from "lucide-vue-next";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { Activity, ArrowDown, ArrowUp, BookOpen, Check, ClipboardCopy, Copy, Download, Expand, Loader2, MessageSquareCode, Minus, RefreshCw, RotateCcw, Search, Sparkles, Square, Wrench, WrapText, X } from "lucide-vue-next";
 import {
   api,
+  type BackgroundJob,
   type ConnectionConfig,
   type ConnectionGroup,
   type QueryResult,
   type SavedQuery,
   type SnapshotSummary,
+  type SystemVersionInfo,
+  type TaskKind,
   type TransactionStatus,
+  type UpdateCheckResult,
 } from "./lib/api";
 import AppIcon from "./components/ui/AppIcon.vue";
 import AppSelect, { type SelectOption } from "./components/ui/AppSelect.vue";
@@ -18,11 +22,14 @@ import PanelHeaderActions from "./components/layout/PanelHeaderActions.vue";
 import ConnectionDialog from "./features/connections/ConnectionDialog.vue";
 import DriverManagerDialog from "./features/connections/DriverManagerDialog.vue";
 import ActiveConnectionsPanel from "./features/connections/ActiveConnectionsPanel.vue";
-import JobsPanel from "./features/connections/JobsPanel.vue";
+import FloatingProgressPanel from "./features/connections/FloatingProgressPanel.vue";
+import ProdConfirmDialog from "./features/connections/ProdConfirmDialog.vue";
+import ToolsPopupPanel from "./features/tools/ToolsPopupPanel.vue";
 import DatabaseExplorerSidebar from "./features/explorer/DatabaseExplorerSidebar.vue";
 import ExcelImportDialog from "./features/explorer/ExcelImportDialog.vue";
 import TableTransferDialog, { type TransferSourceSpec } from "./features/explorer/TableTransferDialog.vue";
 import TablePreviewTab from "./features/explorer/TablePreviewTab.vue";
+import TableDetailsTab from "./features/explorer/TableDetailsTab.vue";
 import SqlFilesSidebar from "./features/files/SqlFilesSidebar.vue";
 import QueriesSidebar from "./features/query/QueriesSidebar.vue";
 import SqlCodeEditor from "./features/editor/SqlCodeEditor.vue";
@@ -31,12 +38,14 @@ import NotebookPageView from "./features/notebook/NotebookPageView.vue";
 import SnapshotsSidebar from "./features/notebook/SnapshotsSidebar.vue";
 import SnapshotAnalyticsTab from "./features/notebook/SnapshotAnalyticsTab.vue";
 import AppearanceDialog from "./features/settings/AppearanceDialog.vue";
+import UpdateDialog from "./features/settings/UpdateDialog.vue";
 import { useTheme } from "./composables/useTheme";
 import { useWorkspaceLayout, type PanelId } from "./composables/useWorkspaceLayout";
-
-useTheme();
+import { useSchemaCache } from "./features/editor/useSchemaCache";
+import { classifySqlRiskClient } from "./features/editor/sqlStatements";
 
 const {
+  panels,
   zoneSizes,
   draggingPanelId,
   panelsInZone,
@@ -46,11 +55,12 @@ const {
   setZoneSize,
   startDrag,
   endDrag,
+  hydrateLayout,
 } = useWorkspaceLayout();
 
 interface OpenTab {
   id: string;
-  kind: "query" | "table" | "notebook-page" | "snapshot";
+  kind: "query" | "table" | "table-details" | "notebook-page" | "snapshot";
   title: string;
   connectionId: string;
   database?: string;
@@ -59,6 +69,7 @@ interface OpenTab {
   notebookPageId?: string;
   snapshotId?: string;
   snapshotSubTab?: "data" | "group" | "chart" | "compare" | "stats";
+  tableDetailSubTab?: "columns" | "indexes" | "fks" | "triggers" | "ddl";
   diaryMode?: boolean;
   sql?: string;
   filePath?: string;
@@ -72,33 +83,191 @@ interface OpenTab {
 const groups = ref<ConnectionGroup[]>([]);
 const connections = ref<ConnectionConfig[]>([]);
 const savedQueries = ref<SavedQuery[]>([]);
-const activeConnectionId = ref<string>("");
+const activeConnectionId = ref<string>(localStorage.getItem("dbnote.activeConnectionId.v1") || "");
 
 const explorerRef = ref<InstanceType<typeof DatabaseExplorerSidebar> | null>(null);
 const notebooksRef = ref<InstanceType<typeof NotebooksSidebar> | null>(null);
 const sqlFilesRef = ref<InstanceType<typeof SqlFilesSidebar> | null>(null);
 const activeConnectionsRef = ref<InstanceType<typeof ActiveConnectionsPanel> | null>(null);
 const snapshotsRef = ref<InstanceType<typeof SnapshotsSidebar> | null>(null);
-const jobsRef = ref<InstanceType<typeof JobsPanel> | null>(null);
+const queryEditorRef = ref<InstanceType<typeof SqlCodeEditor> | null>(null);
+const resultFilter = ref("");
+const resultSortCol = ref<number | null>(null);
+const resultSortDir = ref<"asc" | "desc">("asc");
+const { getCached: getCachedSchema, ensureSchema: ensureCachedSchema } = useSchemaCache();
+
+const filteredResultRows = computed(() => {
+  const res = activeTab.value?.result;
+  if (!res) return [];
+  const q = resultFilter.value.trim().toLowerCase();
+  let rows = q
+    ? res.rows.filter((r) => r.some((c) => c !== null && c !== undefined && String(c).toLowerCase().includes(q)))
+    : res.rows;
+  if (resultSortCol.value !== null) {
+    const idx = resultSortCol.value;
+    rows = [...rows].sort((a, b) => {
+      const av = a[idx];
+      const bv = b[idx];
+      const an = Number(av);
+      const bn = Number(bv);
+      const cmp =
+        av !== null && bv !== null && av !== "" && bv !== "" && Number.isFinite(an) && Number.isFinite(bn)
+          ? an - bn
+          : String(av ?? "").localeCompare(String(bv ?? ""));
+      return resultSortDir.value === "asc" ? cmp : -cmp;
+    });
+  }
+  return rows;
+});
+
+function toggleResultSort(colIdx: number) {
+  if (resultSortCol.value === colIdx) {
+    resultSortDir.value = resultSortDir.value === "asc" ? "desc" : "asc";
+  } else {
+    resultSortCol.value = colIdx;
+    resultSortDir.value = "asc";
+  }
+}
+
+function exportQueryResult(format: "csv" | "json") {
+  const res = activeTab.value?.result;
+  if (!res) return;
+  const rows = filteredResultRows.value;
+  let content = "";
+  let mime = "text/plain;charset=utf-8";
+  if (format === "csv") {
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    content = [res.columns.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+    mime = "text/csv;charset=utf-8";
+  } else {
+    const records = rows.map((r) => {
+      const obj: Record<string, unknown> = {};
+      res.columns.forEach((c, i) => {
+        obj[c] = r[i] ?? null;
+      });
+      return obj;
+    });
+    content = JSON.stringify(records, null, 2);
+    mime = "application/json;charset=utf-8";
+  }
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `query-result.${format}`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 const txStatusByConn = reactive<Record<string, TransactionStatus>>({});
 
-const tabs = ref<OpenTab[]>([]);
-const activeTabId = ref<string | null>(null);
+const OPEN_TABS_KEY = "dbnote.openTabs.v1";
+const ACTIVE_TAB_KEY = "dbnote.activeTabId.v1";
+const ACTIVE_CONN_KEY = "dbnote.activeConnectionId.v1";
+
+function loadPersistedTabs(): OpenTab[] {
+  try {
+    const raw = localStorage.getItem(OPEN_TABS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as OpenTab[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+const tabs = ref<OpenTab[]>(loadPersistedTabs());
+const activeTabId = ref<string | null>(localStorage.getItem(ACTIVE_TAB_KEY) || (tabs.value[0]?.id ?? null));
+
+watch(
+  tabs,
+  (list) => {
+    try {
+      const serializable = list.map((t) => ({
+        id: t.id,
+        kind: t.kind,
+        title: t.title,
+        connectionId: t.connectionId,
+        database: t.database,
+        tableName: t.tableName,
+        savedQueryId: t.savedQueryId,
+        notebookPageId: t.notebookPageId,
+        snapshotId: t.snapshotId,
+        snapshotSubTab: t.snapshotSubTab,
+        tableDetailSubTab: t.tableDetailSubTab,
+        diaryMode: t.diaryMode,
+        sql: t.sql,
+        filePath: t.filePath,
+      }));
+      localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(serializable));
+    } catch {
+      // ignore storage quota errors
+    }
+  },
+  { deep: true },
+);
+
+const tabElRefs = new Map<string, HTMLElement>();
+
+function setTabElRef(id: string, el: unknown) {
+  if (el instanceof HTMLElement) {
+    tabElRefs.set(id, el);
+  } else {
+    tabElRefs.delete(id);
+  }
+}
+
+watch(activeTabId, async (id) => {
+  if (id) localStorage.setItem(ACTIVE_TAB_KEY, id);
+  else localStorage.removeItem(ACTIVE_TAB_KEY);
+  if (id) {
+    await nextTick();
+    tabElRefs.get(id)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  }
+});
+
+watch(activeConnectionId, (cid) => {
+  if (cid) localStorage.setItem(ACTIVE_CONN_KEY, cid);
+  else localStorage.removeItem(ACTIVE_CONN_KEY);
+});
 
 const connDialogOpen = ref(false);
 const editingConn = ref<ConnectionConfig | null>(null);
 const driversDialogOpen = ref(false);
 const appearanceDialogOpen = ref(false);
+const updateDialogOpen = ref(false);
+const systemInfo = ref<SystemVersionInfo | null>(null);
+const availableUpdate = ref<UpdateCheckResult | null>(null);
 const excelImportOpen = ref(false);
 const excelImportConnId = ref<string | undefined>(undefined);
 const excelImportDb = ref<string | undefined>(undefined);
 const quickSearchOpen = ref(false);
 const quickSearchMode = ref<QuickSearchMode>("table");
 const copiedTable = ref<{ connectionId: string; database?: string; tableName: string } | null>(null);
+const toolsPopupOpen = ref(false);
+const draftJobFromProgress = ref<{ kind: TaskKind; title: string; config: Record<string, unknown> } | null>(null);
+const floatingProgressOpen = ref(false);
+const runningJobsCount = ref(0);
+const floatingProgressRef = ref<InstanceType<typeof FloatingProgressPanel> | null>(null);
+const copiedTableWithName = computed(() => {
+  if (!copiedTable.value) return null;
+  const conn = connections.value.find((c) => c.id === copiedTable.value?.connectionId);
+  return {
+    ...copiedTable.value,
+    connectionName: conn?.name,
+  };
+});
 const transferOpen = ref(false);
 const transferSource = ref<TransferSourceSpec | null>(null);
 const transferTargetConnId = ref<string | undefined>(undefined);
 const transferTargetDb = ref<string | undefined>(undefined);
+const prodConfirm = ref<{
+  open: boolean;
+  connectionId: string;
+  connectionName: string;
+  database?: string;
+  sql: string;
+  risk: "write" | "destructive";
+}>({ open: false, connectionId: "", connectionName: "", sql: "", risk: "write" });
 
 function handleCopyTable(payload: { connectionId: string; database?: string; tableName: string }) {
   copiedTable.value = payload;
@@ -212,6 +381,18 @@ function handleTitlebarMouseDown(event: MouseEvent) {
 
 const activeTab = computed(() => tabs.value.find((t) => t.id === activeTabId.value) ?? tabs.value[0] ?? null);
 
+const activeExplorerTable = computed(() => {
+  const t = activeTab.value;
+  if (!t || (t.kind !== "table" && t.kind !== "table-details") || !t.tableName || !t.connectionId) {
+    return null;
+  }
+  return {
+    connectionId: t.connectionId,
+    database: t.database,
+    tableName: t.tableName,
+  };
+});
+
 const activeConnection = computed(
   () =>
     connections.value.find(
@@ -220,9 +401,25 @@ const activeConnection = computed(
 );
 
 const connectionOptions = computed<SelectOption<string>[]>(() => [
-  { value: "", label: "Select connection..." },
-  ...connections.value.map((c) => ({ value: c.id, label: c.name })),
+  { value: "", label: "Select server..." },
+  ...connections.value.map((c) => ({ value: c.id, label: c.name, hint: c.driver })),
 ]);
+
+const activeDatabaseOptions = computed<SelectOption<string>[]>(() => {
+  const cid = activeTab.value?.connectionId || activeConnectionId.value;
+  if (!cid) return [{ value: "", label: "No database" }];
+  const cached = getCachedSchema(cid);
+  const dbs = cached?.databases ?? [];
+  return [{ value: "", label: "Select database..." }, ...dbs.map((d) => ({ value: d, label: d }))];
+});
+
+function onSelectQueryServer(cid: string) {
+  if (!activeTab.value) return;
+  activeTab.value.connectionId = cid;
+  const conn = connections.value.find((c) => c.id === cid);
+  activeTab.value.database = conn?.database || "";
+  void ensureCachedSchema(cid, activeTab.value.database || undefined);
+}
 
 const activeTx = computed<TransactionStatus | null>(() => {
   const cid = activeTab.value?.connectionId || activeConnectionId.value;
@@ -234,8 +431,11 @@ async function refresh() {
   groups.value = connData.groups;
   connections.value = connData.connections;
   savedQueries.value = queryList;
-  if (!activeConnectionId.value && connections.value.length > 0) {
+  if ((!activeConnectionId.value || !connections.value.some((c) => c.id === activeConnectionId.value)) && connections.value.length > 0) {
     activeConnectionId.value = connections.value[0].id;
+  }
+  if (activeTabId.value && !tabs.value.some((t) => t.id === activeTabId.value)) {
+    activeTabId.value = tabs.value[0]?.id ?? null;
   }
 }
 
@@ -352,6 +552,37 @@ function openTableTab(payload: { connectionId: string; database?: string; tableN
   activeTabId.value = id;
 }
 
+function openTableDetailsTab(payload: {
+  connectionId: string;
+  database?: string;
+  tableName: string;
+  subTab?: "columns" | "indexes" | "fks" | "triggers" | "ddl";
+}) {
+  const existing = tabs.value.find(
+    (t) =>
+      t.kind === "table" &&
+      t.connectionId === payload.connectionId &&
+      t.database === payload.database &&
+      t.tableName === payload.tableName,
+  );
+  if (existing) {
+    existing.tableDetailSubTab = payload.subTab ?? "columns";
+    activeTabId.value = existing.id;
+    return;
+  }
+  const id = `table-${crypto.randomUUID()}`;
+  tabs.value.push({
+    id,
+    kind: "table",
+    title: payload.database ? `${payload.database}.${payload.tableName}` : payload.tableName,
+    connectionId: payload.connectionId,
+    database: payload.database,
+    tableName: payload.tableName,
+    tableDetailSubTab: payload.subTab ?? "columns",
+  });
+  activeTabId.value = id;
+}
+
 function openSnapshotTab(payload: {
   snapshot: SnapshotSummary;
   tab?: "data" | "group" | "chart" | "compare" | "stats";
@@ -405,7 +636,7 @@ function closeTab(id: string) {
   }
 }
 
-async function runQueryTab(overrideSql?: string) {
+async function runQueryTab(overrideSql?: string, confirmedAllowDestructive = false, skipProdPrompt = false) {
   const tab = activeTab.value;
   if (!tab || tab.kind !== "query" || tab.running) return;
   const cid = tab.connectionId || activeConnectionId.value;
@@ -413,6 +644,23 @@ async function runQueryTab(overrideSql?: string) {
     tab.error = "Select a connection first.";
     return;
   }
+  const sqlToRun = overrideSql ?? tab.sql ?? "";
+  const conn = connections.value.find((c) => c.id === cid);
+  if (!skipProdPrompt && conn?.environment === "prod") {
+    const risk = classifySqlRiskClient(sqlToRun, conn.driver);
+    if (risk !== "read") {
+      prodConfirm.value = {
+        open: true,
+        connectionId: cid,
+        connectionName: conn.name,
+        database: tab.database,
+        sql: sqlToRun,
+        risk,
+      };
+      return;
+    }
+  }
+
   const queryId = crypto.randomUUID();
   const controller = new AbortController();
   tab.running = true;
@@ -420,9 +668,8 @@ async function runQueryTab(overrideSql?: string) {
   tab.abortController = controller;
   tab.error = null;
   await persistActiveSavedQuery(tab);
-  const sqlToRun = overrideSql ?? tab.sql ?? "";
   try {
-    tab.result = await api.executeQuery(cid, sqlToRun, false, tab.database, {
+    tab.result = await api.executeQuery(cid, sqlToRun, confirmedAllowDestructive, tab.database, {
       queryId,
       signal: controller.signal,
     });
@@ -487,7 +734,7 @@ async function saveCurrentSqlFile() {
 
 const railPanels: Array<{
   id: PanelId;
-  icon: "database" | "query" | "notebook" | "sql-files" | "activity" | "camera" | "jobs";
+  icon: "database" | "query" | "notebook" | "sql-files" | "activity" | "camera";
   title: string;
   activeColor: string;
 }> = [
@@ -497,17 +744,144 @@ const railPanels: Array<{
   { id: "sql-files", icon: "sql-files", title: "File Explorer", activeColor: "text-amber-400" },
   { id: "snapshots", icon: "camera", title: "Snapshots & Data Analytics", activeColor: "text-pink-400" },
   { id: "active-connections", icon: "activity", title: "Active Sessions & Pool Guard", activeColor: "text-emerald-400" },
-  { id: "jobs", icon: "jobs", title: "Jobs & Transfers Progress", activeColor: "text-violet-400" },
 ];
 
-onMounted(() => {
+const explorerExpandedConns = ref<string[]>([]);
+const explorerExpandedDbs = ref<string[]>([]);
+let workspaceHydrated = false;
+let workspaceSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function handleExplorerExpandedChange(payload: { conns: string[]; dbs: string[] }) {
+  explorerExpandedConns.value = payload.conns;
+  explorerExpandedDbs.value = payload.dbs;
+  scheduleWorkspaceSave();
+}
+
+const {
+  themeMode,
+  grayScale,
+  accentColor,
+  iconTheme,
+  radiusPreset,
+  khmerFont,
+  generalFont,
+  consoleFont,
+  exportThemeState,
+  hydrateThemeState,
+} = useTheme();
+
+function serializeTabsForWorkspace() {
+  return tabs.value.map((t) => ({
+    id: t.id,
+    kind: t.kind,
+    title: t.title,
+    connectionId: t.connectionId,
+    database: t.database,
+    tableName: t.tableName,
+    savedQueryId: t.savedQueryId,
+    notebookPageId: t.notebookPageId,
+    snapshotId: t.snapshotId,
+    snapshotSubTab: t.snapshotSubTab,
+    tableDetailSubTab: t.tableDetailSubTab,
+    diaryMode: t.diaryMode,
+    sql: t.sql,
+    filePath: t.filePath,
+  }));
+}
+
+function buildWorkspacePayload() {
+  return {
+    tabs: serializeTabsForWorkspace(),
+    activeTabId: activeTabId.value,
+    activeConnectionId: activeConnectionId.value || null,
+    layoutPanels: panels.map((p) => ({ id: p.id, visible: p.visible, zone: p.zone, weight: p.weight })),
+    layoutSizes: { ...zoneSizes },
+    explorerExpandedConns: [...explorerExpandedConns.value],
+    explorerExpandedDbs: [...explorerExpandedDbs.value],
+    theme: exportThemeState(),
+  };
+}
+
+function scheduleWorkspaceSave() {
+  if (!workspaceHydrated) return;
+  if (workspaceSaveTimer) clearTimeout(workspaceSaveTimer);
+  workspaceSaveTimer = setTimeout(() => {
+    void api.saveWorkspace(buildWorkspacePayload()).catch(() => undefined);
+  }, 400);
+}
+
+function flushWorkspaceSave() {
+  if (!workspaceHydrated) return;
+  if (workspaceSaveTimer) {
+    clearTimeout(workspaceSaveTimer);
+    workspaceSaveTimer = null;
+  }
+  try {
+    void fetch("/api/workspace", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(buildWorkspacePayload()),
+      keepalive: true,
+    });
+  } catch {
+    // ignore unload errors
+  }
+}
+
+watch(
+  [tabs, activeTabId, activeConnectionId, panels, zoneSizes, themeMode, grayScale, accentColor, iconTheme, radiusPreset, khmerFont, generalFont, consoleFont],
+  () => {
+    scheduleWorkspaceSave();
+  },
+  { deep: true },
+);
+
+onMounted(async () => {
   detectDesktopControls();
   window.addEventListener("pywebviewready", detectDesktopControls);
   window.addEventListener("keydown", handleGlobalShortcut, true);
-  void refresh().catch(() => undefined);
+  window.addEventListener("beforeunload", flushWorkspaceSave);
+  await refresh().catch(() => undefined);
+  try {
+    const ws = await api.getWorkspace();
+    if (ws.theme && Object.keys(ws.theme).length > 0) {
+      hydrateThemeState(ws.theme);
+    }
+    if (ws.layoutPanels.length > 0 || Object.keys(ws.layoutSizes).length > 0) {
+      hydrateLayout(ws.layoutPanels, ws.layoutSizes);
+    }
+    if (ws.tabs.length > 0) {
+      tabs.value = ws.tabs as unknown as OpenTab[];
+    }
+    if (ws.activeTabId) {
+      activeTabId.value = ws.activeTabId;
+    }
+    if (ws.activeConnectionId) {
+      activeConnectionId.value = ws.activeConnectionId;
+    }
+    explorerExpandedConns.value = ws.explorerExpandedConns ?? [];
+    explorerExpandedDbs.value = ws.explorerExpandedDbs ?? [];
+    await nextTick();
+    if (explorerExpandedConns.value.length > 0 || explorerExpandedDbs.value.length > 0) {
+      void explorerRef.value?.hydrateExpanded(explorerExpandedConns.value, explorerExpandedDbs.value);
+    }
+  } catch {
+    // fallback to localStorage defaults
+  } finally {
+    workspaceHydrated = true;
+  }
+  api.getSystemVersion().then((info) => {
+    systemInfo.value = info;
+  }).catch(() => undefined);
+  const savedCh = (localStorage.getItem("dbnote.updateChannel") as "beta" | "stable") || "beta";
+  api.checkForUpdate(savedCh).then((res) => {
+    if (res.updateAvailable) availableUpdate.value = res;
+  }).catch(() => undefined);
 });
 
 onBeforeUnmount(() => {
+  flushWorkspaceSave();
+  window.removeEventListener("beforeunload", flushWorkspaceSave);
   window.removeEventListener("keydown", handleGlobalShortcut, true);
 });
 </script>
@@ -527,9 +901,9 @@ onBeforeUnmount(() => {
         >
           <BookOpen class="w-3 h-3 text-white" />
         </div>
-        <span class="text-xs font-semibold tracking-tight">DBNotebook</span>
+        <span class="text-xs font-semibold tracking-tight">DBNote</span>
         <span class="text-[10px] font-mono px-1.5 py-0.5 rounded dbn-elevated border dbn-border dbn-muted">
-          v0.1.0
+          v{{ systemInfo?.version || "0.2.0-beta.1" }}
         </span>
       </div>
 
@@ -591,6 +965,14 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="w-8 h-8 rounded-md flex items-center justify-center dbn-muted hover:opacity-90"
+            title="Tools &amp; Automation Hub"
+            @click="toolsPopupOpen = true"
+          >
+            <Wrench class="w-4 h-4 text-amber-400" />
+          </button>
+          <button
+            type="button"
+            class="w-8 h-8 rounded-md flex items-center justify-center dbn-muted hover:opacity-90"
             title="Appearance & Icon Themes"
             @click="appearanceDialogOpen = true"
           >
@@ -637,7 +1019,6 @@ onBeforeUnmount(() => {
                 @refresh-sql-files="sqlFilesRef?.refresh()"
                 @refresh-active-connections="activeConnectionsRef?.refresh()"
                 @refresh-snapshots="snapshotsRef?.refresh()"
-                @clear-finished-jobs="jobsRef?.clearFinished()"
               />
             </template>
             <template #default="{ panelId }">
@@ -648,13 +1029,16 @@ onBeforeUnmount(() => {
                 :connections="connections"
                 :active-connection-id="activeConnectionId"
                 :copied-table="copiedTable"
-                @select-connection="activeConnectionId = $event"
+                :active-table="activeExplorerTable"
+              @expanded-change="handleExplorerExpandedChange"
+              @select-connection="activeConnectionId = $event"
                 @new-connection="editingConn = null; connDialogOpen = true"
                 @edit-connection="editingConn = $event; connDialogOpen = true"
                 @open-drivers="driversDialogOpen = true"
                 @import-excel="openExcelImport($event.connectionId, $event.database)"
                 @new-query="createNewQuery($event)"
                 @open-table="openTableTab"
+                @open-table-details="openTableDetailsTab"
                 @copy-table="handleCopyTable"
                 @paste-table="openPasteTable"
                 @refresh="refresh"
@@ -689,10 +1073,6 @@ onBeforeUnmount(() => {
                 v-else-if="panelId === 'snapshots'"
                 ref="snapshotsRef"
                 @open-snapshot="openSnapshotTab($event)"
-              />
-              <JobsPanel
-                v-else-if="panelId === 'jobs'"
-                ref="jobsRef"
               />
             </template>
           </DockPanelHost>
@@ -724,7 +1104,6 @@ onBeforeUnmount(() => {
                 @refresh-sql-files="sqlFilesRef?.refresh()"
                 @refresh-active-connections="activeConnectionsRef?.refresh()"
                 @refresh-snapshots="snapshotsRef?.refresh()"
-                @clear-finished-jobs="jobsRef?.clearFinished()"
               />
             </template>
             <template #default="{ panelId }">
@@ -735,13 +1114,16 @@ onBeforeUnmount(() => {
                 :connections="connections"
                 :active-connection-id="activeConnectionId"
                 :copied-table="copiedTable"
-                @select-connection="activeConnectionId = $event"
+                :active-table="activeExplorerTable"
+              @expanded-change="handleExplorerExpandedChange"
+              @select-connection="activeConnectionId = $event"
                 @new-connection="editingConn = null; connDialogOpen = true"
                 @edit-connection="editingConn = $event; connDialogOpen = true"
                 @open-drivers="driversDialogOpen = true"
                 @import-excel="openExcelImport($event.connectionId, $event.database)"
                 @new-query="createNewQuery($event)"
                 @open-table="openTableTab"
+                @open-table-details="openTableDetailsTab"
                 @copy-table="handleCopyTable"
                 @paste-table="openPasteTable"
                 @refresh="refresh"
@@ -777,23 +1159,22 @@ onBeforeUnmount(() => {
                 ref="snapshotsRef"
                 @open-snapshot="openSnapshotTab($event)"
               />
-              <JobsPanel
-                v-else-if="panelId === 'jobs'"
-                ref="jobsRef"
-              />
             </template>
           </DockPanelHost>
 
           <!-- CENTER CONTENT AREA (Tabs + Active View + Inner-Bottom) -->
           <div class="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden dbn-canvas">
+            <div class="flex-1 flex flex-col min-w-0 min-h-0 p-1 overflow-hidden">
+              <div class="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden dbn-panel-card border dbn-border dbn-panel">
             <!-- Tab Bar INSIDE Center Content Area -->
             <div
               v-if="tabs.length > 0"
-              class="h-9 border-b dbn-border dbn-panel px-2 flex items-center gap-1 overflow-x-auto flex-shrink-0"
+              class="h-9 border-b dbn-border dbn-panel px-2 flex items-center gap-1 overflow-x-auto overflow-y-hidden flex-shrink-0"
             >
               <div
                 v-for="tab in tabs"
                 :key="tab.id"
+                :ref="(el) => setTabElRef(tab.id, el)"
                 role="button"
                 class="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs flex-shrink-0 border transition-colors"
                 :class="
@@ -828,9 +1209,30 @@ onBeforeUnmount(() => {
                 v-else-if="activeTab.kind === 'table' && activeTab.tableName"
                 :key="activeTab.id"
                 :connection-id="activeTab.connectionId"
+                :connection-name="connections.find((c) => c.id === activeTab?.connectionId)?.name"
+                :environment="connections.find((c) => c.id === activeTab?.connectionId)?.environment"
                 :database="activeTab.database"
                 :table-name="activeTab.tableName"
+                :initial-tab="activeTab.tableDetailSubTab ?? 'data'"
                 class="flex-1 min-h-0"
+              />
+
+              <TableDetailsTab
+                v-else-if="activeTab.kind === 'table-details' && activeTab.tableName"
+                :key="activeTab.id"
+                :connection-id="activeTab.connectionId"
+                :database="activeTab.database"
+                :table-name="activeTab.tableName"
+                :initial-sub-tab="activeTab.tableDetailSubTab"
+                class="flex-1 min-h-0"
+                @open-data="
+                  openTableTab({
+                    connectionId: activeTab.connectionId,
+                    database: activeTab.database,
+                    tableName: activeTab.tableName!,
+                  })
+                "
+                @altered="refresh()"
               />
 
               <NotebookPageView
@@ -853,33 +1255,112 @@ onBeforeUnmount(() => {
               />
 
               <div v-else class="flex-1 min-h-0 flex flex-col">
-                <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b dbn-border dbn-panel text-xs">
-                  <div class="flex items-center gap-2">
+                <!-- Unified Query Toolbar -->
+                <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b dbn-border dbn-panel text-xs flex-shrink-0">
+                  <div class="flex items-center gap-2 flex-wrap">
                     <input
                       v-if="activeTab.savedQueryId"
                       v-model="activeTab.title"
-                      class="rounded-md border dbn-input px-2 py-1 text-xs font-medium w-40 focus:outline-none"
+                      class="rounded-md border dbn-input px-2 py-1 text-xs font-medium w-36 focus:outline-none"
                       placeholder="Query title..."
                       @blur="persistActiveSavedQuery(activeTab)"
                     />
-                    <div class="w-44">
-                      <AppSelect
-                        :model-value="activeTab.connectionId"
-                        :options="connectionOptions"
-                        @update:model-value="activeTab.connectionId = String($event)"
-                      />
+                    <div class="flex items-center gap-1.5">
+                      <AppIcon name="server" size-class="w-3.5 h-3.5 text-sky-400" />
+                      <div class="w-40">
+                        <AppSelect
+                          :model-value="activeTab.connectionId"
+                          :options="connectionOptions"
+                          placeholder="Select server..."
+                          @update:model-value="onSelectQueryServer(String($event))"
+                        />
+                      </div>
                     </div>
-                    <input
-                      v-model="activeTab.database"
-                      class="rounded-md border dbn-input px-2.5 py-1 text-xs w-32 focus:outline-none"
-                      placeholder="Database"
-                    />
+                    <div class="flex items-center gap-1.5">
+                      <AppIcon name="database" size-class="w-3.5 h-3.5 text-violet-400" />
+                      <div class="w-40">
+                        <AppSelect
+                          :model-value="activeTab.database ?? ''"
+                          :options="activeDatabaseOptions"
+                          placeholder="Select database..."
+                          @update:model-value="activeTab.database = String($event) || undefined"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      v-if="(activeTab.connectionId || activeConnectionId) && activeConnection?.driver !== 'redis'"
+                      type="button"
+                      class="inline-flex items-center gap-1 px-2 py-1 rounded border dbn-border dbn-elevated text-[11px] dbn-muted hover:opacity-100"
+                      title="Refresh cached databases, tables &amp; columns"
+                      @click="queryEditorRef?.refreshSchema()"
+                    >
+                      <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': queryEditorRef?.refreshingSchema }" />
+                      <span>{{ (queryEditorRef?.cachedTableCount ?? 0) > 0 ? `${queryEditorRef?.cachedTableCount} tables` : "Schema" }}</span>
+                    </button>
+                    <span
+                      v-if="activeConnection?.environment === 'prod'"
+                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[10px] uppercase tracking-wider"
+                      title="Connected to PRODUCTION server — write/destructive queries require confirmation"
+                    >
+                      <AppIcon name="shield" size-class="w-3 h-3 text-rose-400" /> PRODUCTION
+                    </span>
                   </div>
 
-                  <div class="flex items-center gap-1.5">
+                  <div class="flex items-center gap-1 flex-wrap">
                     <button
                       type="button"
-                      class="px-2.5 py-1 rounded-md border dbn-border text-[11px]"
+                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+                      title="Find &amp; Replace (Ctrl+F)"
+                      @click="queryEditorRef?.openFind()"
+                    >
+                      <Search class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+                      title="Toggle Comment (Ctrl+/)"
+                      @click="queryEditorRef?.toggleComment()"
+                    >
+                      <MessageSquareCode class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+                      title="Duplicate Line (Ctrl+D)"
+                      @click="queryEditorRef?.duplicateLine()"
+                    >
+                      <Copy class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+                      title="Expand Smart Selection (Alt+Up)"
+                      @click="queryEditorRef?.expandSelection()"
+                    >
+                      <Expand class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+                      title="Select Statement (Ctrl+Shift+L)"
+                      @click="queryEditorRef?.selectStatement()"
+                    >
+                      <WrapText class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+                      title="Format SQL (Shift+Alt+F)"
+                      @click="queryEditorRef?.format()"
+                    >
+                      <Sparkles class="w-3.5 h-3.5" />
+                    </button>
+
+                    <div class="w-px h-4 bg-white/10 mx-1" />
+
+                    <button
+                      type="button"
+                      class="px-2 py-1 rounded-md border dbn-border text-[11px]"
                       :class="activeTx?.inTransaction ? 'border-amber-500/60 text-amber-400 bg-amber-950/30' : ''"
                       @click="toggleManualTx"
                     >
@@ -888,14 +1369,14 @@ onBeforeUnmount(() => {
                     <template v-if="activeTx?.inTransaction">
                       <button
                         type="button"
-                        class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1"
+                        class="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1"
                         @click="commitManualTx"
                       >
                         <Check class="w-3 h-3" /> Commit
                       </button>
                       <button
                         type="button"
-                        class="px-2.5 py-1 rounded-md border dbn-border inline-flex items-center gap-1"
+                        class="px-2 py-1 rounded-md border dbn-border inline-flex items-center gap-1"
                         @click="rollbackManualTx"
                       >
                         <RotateCcw class="w-3 h-3" /> Rollback
@@ -904,9 +1385,10 @@ onBeforeUnmount(() => {
                     <button
                       type="button"
                       class="px-2.5 py-1 rounded-md border dbn-border inline-flex items-center gap-1"
+                      title="Save"
                       @click="saveCurrentSqlFile"
                     >
-                      <Save class="w-3 h-3" /> Save
+                      <AppIcon name="save" size-class="w-3.5 h-3.5" /> Save
                     </button>
                     <button
                       v-if="activeTab.running"
@@ -922,60 +1404,98 @@ onBeforeUnmount(() => {
                       class="px-3 py-1 rounded-md dbn-accent-btn font-medium inline-flex items-center gap-1"
                       @click="runQueryTab()"
                     >
-                      <Play class="w-3.5 h-3.5" /> Run
+                      <AppIcon name="play" size-class="w-3.5 h-3.5" /> Run
                     </button>
                   </div>
                 </div>
 
-                <div class="p-3 space-y-3 flex-1 overflow-auto">
+                <div class="flex-1 overflow-auto flex flex-col">
                   <SqlCodeEditor
+                    ref="queryEditorRef"
                     :key="activeTab.id"
                     :model-value="activeTab.sql ?? ''"
                     :connection-id="activeTab.connectionId || activeConnectionId"
                     :database="activeTab.database"
                     :driver="activeConnection?.driver ?? 'sqlite'"
-                    min-height="170px"
+                    :show-toolbar="false"
+                    flush
+                    min-height="200px"
                     @update:model-value="activeTab.sql = $event"
                     @run="runQueryTab($event)"
                     @blur="persistActiveSavedQuery(activeTab)"
                   />
 
-                  <div v-if="activeTab.error" class="rounded-md border border-rose-800 bg-rose-950/40 px-3 py-2 text-xs text-rose-300">
-                    {{ activeTab.error }}
-                  </div>
+                  <div v-if="activeTab.error || activeTab.result" class="p-3 space-y-3">
+                    <div v-if="activeTab.error" class="rounded-md border dbn-alert-error px-3 py-2 text-xs">
+                      {{ activeTab.error }}
+                    </div>
 
                   <div v-if="activeTab.result" class="border dbn-border rounded-md overflow-hidden dbn-panel flex flex-col">
-                    <div class="flex items-center justify-between px-3 py-1.5 border-b dbn-border dbn-elevated text-[11px]">
-                      <span class="dbn-muted">
-                        {{ activeTab.result.rowCount.toLocaleString() }} rows · {{ activeTab.result.executionTimeMs }} ms
-                      </span>
-                      <button
-                        v-if="activeTab.result.columns.length > 0"
-                        type="button"
-                        class="px-2 py-0.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1 hover:opacity-90"
-                        @click="
-                          openExportRowsToTable({
-                            columns: activeTab.result.columns,
-                            rows: activeTab.result.rows,
-                            connectionId: activeTab.connectionId || activeConnectionId,
-                            database: activeTab.database,
-                          })
-                        "
-                      >
-                        <AppIcon name="database" size-class="w-3 h-3 text-sky-400" /> Export to Table
-                      </button>
+                    <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b dbn-border dbn-elevated text-[11px]">
+                      <div class="flex items-center gap-2">
+                        <span class="dbn-muted">
+                          {{ filteredResultRows.length.toLocaleString() }} / {{ activeTab.result.rowCount.toLocaleString() }} rows · {{ activeTab.result.executionTimeMs }} ms
+                        </span>
+                        <div v-if="activeTab.result.columns.length > 0" class="relative w-48">
+                          <Search class="w-3 h-3 dbn-muted absolute left-2 top-1.5" />
+                          <input
+                            v-model="resultFilter"
+                            class="w-full rounded border dbn-input pl-6 pr-2 py-0.5 text-[11px]"
+                            placeholder="Filter result rows..."
+                          />
+                        </div>
+                      </div>
+                      <div v-if="activeTab.result.columns.length > 0" class="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          class="px-2 py-0.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1 hover:opacity-90"
+                          @click="exportQueryResult('csv')"
+                        >
+                          <Download class="w-3 h-3" /> CSV
+                        </button>
+                        <button
+                          type="button"
+                          class="px-2 py-0.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1 hover:opacity-90"
+                          @click="exportQueryResult('json')"
+                        >
+                          <Download class="w-3 h-3" /> JSON
+                        </button>
+                        <button
+                          type="button"
+                          class="px-2 py-0.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1 hover:opacity-90"
+                          @click="
+                            openExportRowsToTable({
+                              columns: activeTab.result.columns,
+                              rows: filteredResultRows,
+                              connectionId: activeTab.connectionId || activeConnectionId,
+                              database: activeTab.database,
+                            })
+                          "
+                        >
+                          <AppIcon name="database" size-class="w-3 h-3 text-sky-400" /> Export to Table
+                        </button>
+                      </div>
                     </div>
                     <div class="overflow-auto">
                     <table v-if="activeTab.result.columns.length > 0" class="w-full text-xs border-collapse">
                       <thead class="sticky top-0 dbn-elevated border-b dbn-border">
                         <tr>
-                          <th v-for="col in activeTab.result.columns" :key="col" class="px-3 py-1.5 text-left font-medium border-r dbn-border">
-                            {{ col }}
+                          <th
+                            v-for="(col, cIdx) in activeTab.result.columns"
+                            :key="col"
+                            class="px-3 py-1.5 text-left font-medium border-r dbn-border cursor-pointer hover:opacity-80"
+                            @click="toggleResultSort(cIdx)"
+                          >
+                            <span class="inline-flex items-center gap-1">
+                              <span>{{ col }}</span>
+                              <ArrowUp v-if="resultSortCol === cIdx && resultSortDir === 'asc'" class="w-3 h-3" />
+                              <ArrowDown v-else-if="resultSortCol === cIdx && resultSortDir === 'desc'" class="w-3 h-3" />
+                            </span>
                           </th>
                         </tr>
                       </thead>
                       <tbody>
-                        <tr v-for="(row, idx) in activeTab.result.rows" :key="idx" class="border-b dbn-border">
+                        <tr v-for="(row, idx) in filteredResultRows" :key="idx" class="border-b dbn-border">
                           <td v-for="(cell, cIdx) in row" :key="cIdx" class="px-3 py-1 font-mono border-r dbn-border">
                             {{ cell === null || cell === undefined ? "NULL" : cell }}
                           </td>
@@ -987,9 +1507,12 @@ onBeforeUnmount(() => {
                     </div>
                     </div>
                   </div>
+                  </div>
                 </div>
               </div>
             </main>
+              </div>
+            </div>
 
             <!-- Zone: INNER-BOTTOM -->
             <DockPanelHost
@@ -1019,7 +1542,6 @@ onBeforeUnmount(() => {
                   @refresh-sql-files="sqlFilesRef?.refresh()"
                 @refresh-active-connections="activeConnectionsRef?.refresh()"
                 @refresh-snapshots="snapshotsRef?.refresh()"
-                @clear-finished-jobs="jobsRef?.clearFinished()"
                 />
               </template>
               <template #default="{ panelId }">
@@ -1029,12 +1551,19 @@ onBeforeUnmount(() => {
                   :groups="groups"
                   :connections="connections"
                   :active-connection-id="activeConnectionId"
-                  @select-connection="activeConnectionId = $event"
+                  :active-table="activeExplorerTable"
+              @expanded-change="handleExplorerExpandedChange"
+              @select-connection="activeConnectionId = $event"
                   @new-connection="editingConn = null; connDialogOpen = true"
                   @edit-connection="editingConn = $event; connDialogOpen = true"
                   @open-drivers="driversDialogOpen = true"
                 @import-excel="openExcelImport()"
                   @open-table="openTableTab"
+                  @open-table-details="openTableDetailsTab"
+                  @new-query="createNewQuery($event)"
+                  :copied-table="copiedTable"
+                  @copy-table="handleCopyTable"
+                  @paste-table="openPasteTable"
                   @refresh="refresh"
                 />
                 <QueriesSidebar
@@ -1089,7 +1618,6 @@ onBeforeUnmount(() => {
                 @refresh-sql-files="sqlFilesRef?.refresh()"
                 @refresh-active-connections="activeConnectionsRef?.refresh()"
                 @refresh-snapshots="snapshotsRef?.refresh()"
-                @clear-finished-jobs="jobsRef?.clearFinished()"
               />
             </template>
             <template #default="{ panelId }">
@@ -1100,13 +1628,16 @@ onBeforeUnmount(() => {
                 :connections="connections"
                 :active-connection-id="activeConnectionId"
                 :copied-table="copiedTable"
-                @select-connection="activeConnectionId = $event"
+                :active-table="activeExplorerTable"
+              @expanded-change="handleExplorerExpandedChange"
+              @select-connection="activeConnectionId = $event"
                 @new-connection="editingConn = null; connDialogOpen = true"
                 @edit-connection="editingConn = $event; connDialogOpen = true"
                 @open-drivers="driversDialogOpen = true"
                 @import-excel="openExcelImport($event.connectionId, $event.database)"
                 @new-query="createNewQuery($event)"
                 @open-table="openTableTab"
+                @open-table-details="openTableDetailsTab"
                 @copy-table="handleCopyTable"
                 @paste-table="openPasteTable"
                 @refresh="refresh"
@@ -1141,10 +1672,6 @@ onBeforeUnmount(() => {
                 v-else-if="panelId === 'snapshots'"
                 ref="snapshotsRef"
                 @open-snapshot="openSnapshotTab($event)"
-              />
-              <JobsPanel
-                v-else-if="panelId === 'jobs'"
-                ref="jobsRef"
               />
             </template>
           </DockPanelHost>
@@ -1176,7 +1703,6 @@ onBeforeUnmount(() => {
                 @refresh-sql-files="sqlFilesRef?.refresh()"
                 @refresh-active-connections="activeConnectionsRef?.refresh()"
                 @refresh-snapshots="snapshotsRef?.refresh()"
-                @clear-finished-jobs="jobsRef?.clearFinished()"
               />
             </template>
             <template #default="{ panelId }">
@@ -1187,13 +1713,16 @@ onBeforeUnmount(() => {
                 :connections="connections"
                 :active-connection-id="activeConnectionId"
                 :copied-table="copiedTable"
-                @select-connection="activeConnectionId = $event"
+                :active-table="activeExplorerTable"
+              @expanded-change="handleExplorerExpandedChange"
+              @select-connection="activeConnectionId = $event"
                 @new-connection="editingConn = null; connDialogOpen = true"
                 @edit-connection="editingConn = $event; connDialogOpen = true"
                 @open-drivers="driversDialogOpen = true"
                 @import-excel="openExcelImport($event.connectionId, $event.database)"
                 @new-query="createNewQuery($event)"
                 @open-table="openTableTab"
+                @open-table-details="openTableDetailsTab"
                 @copy-table="handleCopyTable"
                 @paste-table="openPasteTable"
                 @refresh="refresh"
@@ -1228,10 +1757,6 @@ onBeforeUnmount(() => {
                 v-else-if="panelId === 'snapshots'"
                 ref="snapshotsRef"
                 @open-snapshot="openSnapshotTab($event)"
-              />
-              <JobsPanel
-                v-else-if="panelId === 'jobs'"
-                ref="jobsRef"
               />
             </template>
           </DockPanelHost>
@@ -1265,7 +1790,6 @@ onBeforeUnmount(() => {
               @refresh-sql-files="sqlFilesRef?.refresh()"
                 @refresh-active-connections="activeConnectionsRef?.refresh()"
                 @refresh-snapshots="snapshotsRef?.refresh()"
-                @clear-finished-jobs="jobsRef?.clearFinished()"
             />
           </template>
           <template #default="{ panelId }">
@@ -1275,12 +1799,19 @@ onBeforeUnmount(() => {
               :groups="groups"
               :connections="connections"
               :active-connection-id="activeConnectionId"
+              :active-table="activeExplorerTable"
+              @expanded-change="handleExplorerExpandedChange"
               @select-connection="activeConnectionId = $event"
               @new-connection="editingConn = null; connDialogOpen = true"
               @edit-connection="editingConn = $event; connDialogOpen = true"
               @open-drivers="driversDialogOpen = true"
                 @import-excel="openExcelImport()"
               @open-table="openTableTab"
+              @open-table-details="openTableDetailsTab"
+              @new-query="createNewQuery($event)"
+              :copied-table="copiedTable"
+              @copy-table="handleCopyTable"
+              @paste-table="openPasteTable"
               @refresh="refresh"
             />
             <QueriesSidebar
@@ -1310,19 +1841,59 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Bottom Status Bar -->
-    <footer class="h-6 border-t dbn-border dbn-rail px-3 flex items-center justify-between text-[11px] dbn-muted flex-shrink-0">
-      <div class="flex items-center gap-3">
-        <span v-if="activeConnection" class="flex items-center gap-1.5">
+    <footer class="h-8 border-t dbn-border dbn-rail px-3 py-1 flex items-center justify-between text-[11px] dbn-muted flex-shrink-0 gap-2">
+      <div class="flex items-center gap-3 min-w-0">
+        <span v-if="activeConnection" class="flex items-center gap-1.5 flex-shrink-0">
           <span class="w-2 h-2 rounded-full bg-emerald-400" />
           <span class="font-medium">{{ activeConnection.name }}</span>
           <span>({{ activeConnection.driver }})</span>
         </span>
-        <span v-else>No active connection</span>
-        <span v-if="activeTx?.inTransaction" class="text-amber-400">
+        <span v-else class="flex-shrink-0">No active connection</span>
+        <span v-if="activeTx?.inTransaction" class="text-amber-400 flex-shrink-0">
           Manual Tx ({{ activeTx.pendingStatements }} pending)
         </span>
+        <span
+          v-if="copiedTableWithName"
+          class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 truncate max-w-[360px]"
+          title="Copied table ready to paste (Ctrl+V or right-click target database)"
+        >
+          <ClipboardCopy class="w-3 h-3 flex-shrink-0" />
+          <span class="truncate">
+            Copied: {{ copiedTableWithName.connectionName || copiedTableWithName.connectionId }} /
+            {{ copiedTableWithName.database ? `${copiedTableWithName.database}.` : "" }}{{ copiedTableWithName.tableName }}
+          </span>
+          <button type="button" class="hover:opacity-80 flex-shrink-0" title="Clear copied table" @click="copiedTable = null">
+            <X class="w-3 h-3" />
+          </button>
+        </span>
       </div>
-      <div class="font-mono">DBNotebook v0.1.0</div>
+      <div class="flex items-center gap-2 flex-shrink-0">
+        <button
+          type="button"
+          class="px-2 py-0.5 rounded hover:bg-white/5 inline-flex items-center gap-1 transition-colors"
+          :class="runningJobsCount > 0 ? 'text-sky-400 font-medium' : ''"
+          title="Toggle Floating Progress Panel"
+          @click="floatingProgressOpen = !floatingProgressOpen"
+        >
+          <Loader2 v-if="runningJobsCount > 0" class="w-3 h-3 animate-spin" />
+          <Activity v-else class="w-3 h-3" />
+          <span>Progress{{ runningJobsCount > 0 ? ` (${runningJobsCount})` : "" }}</span>
+        </button>
+        <button
+          type="button"
+          class="font-mono pl-1 hover:opacity-100 inline-flex items-center gap-1.5"
+          title="Check for Updates &amp; App Info"
+          @click="updateDialogOpen = true"
+        >
+          <span>DBNote v{{ systemInfo?.version || "0.2.0-beta.1" }}</span>
+          <span
+            v-if="availableUpdate?.updateAvailable"
+            class="px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-400 text-[10px] font-sans font-medium"
+          >
+            Update v{{ availableUpdate.latestVersion }}
+          </span>
+        </button>
+      </div>
     </footer>
 
     <ConnectionDialog
@@ -1354,10 +1925,38 @@ onBeforeUnmount(() => {
       :initial-target-connection-id="transferTargetConnId"
       :initial-target-database="transferTargetDb"
       @close="transferOpen = false"
-      @transferred="refresh()"
+      @transferred="
+        () => {
+          transferOpen = false;
+          floatingProgressOpen = true;
+          floatingProgressRef?.refresh();
+          refresh();
+        }
+      "
       @open-table="openTableTab($event)"
     />
     <AppearanceDialog v-model:open="appearanceDialogOpen" />
+    <UpdateDialog
+      :open="updateDialogOpen"
+      :system-info="systemInfo"
+      @close="updateDialogOpen = false"
+      @update-found="availableUpdate = $event"
+    />
+    <ProdConfirmDialog
+      :open="prodConfirm.open"
+      :connection-name="prodConfirm.connectionName"
+      :database="prodConfirm.database"
+      :sql="prodConfirm.sql"
+      :risk="prodConfirm.risk"
+      @cancel="prodConfirm.open = false"
+      @confirm="
+        (allowDestr) => {
+          const sql = prodConfirm.sql;
+          prodConfirm.open = false;
+          void runQueryTab(sql, allowDestr, true);
+        }
+      "
+    />
     <QuickSearchModal
       :open="quickSearchOpen"
       :mode="quickSearchMode"
@@ -1370,6 +1969,43 @@ onBeforeUnmount(() => {
       @open-query="openSavedQueryTab($event)"
       @open-page="openNotebookPageTab($event)"
       @open-file="openSqlFileTab($event)"
+    />
+    <FloatingProgressPanel
+      ref="floatingProgressRef"
+      :open="floatingProgressOpen"
+      @close="floatingProgressOpen = false"
+      @open-tools="draftJobFromProgress = null; toolsPopupOpen = true"
+      @create-task="
+        (job: BackgroundJob) => {
+          if (job.taskKind && job.taskConfig) {
+            draftJobFromProgress = { kind: job.taskKind, title: job.title, config: job.taskConfig };
+            toolsPopupOpen = true;
+          }
+        }
+      "
+      @update:running-count="runningJobsCount = $event"
+      @auto-open="floatingProgressOpen = true"
+    />
+    <ToolsPopupPanel
+      :open="toolsPopupOpen"
+      :connections="connections"
+      :initial-connection-id="activeConnectionId"
+      :draft-job="draftJobFromProgress"
+      @close="toolsPopupOpen = false; draftJobFromProgress = null"
+      @job-started="
+        () => {
+          toolsPopupOpen = false;
+          draftJobFromProgress = null;
+          floatingProgressOpen = true;
+          floatingProgressRef?.refresh();
+        }
+      "
+      @open-import-dialog="
+        () => {
+          toolsPopupOpen = false;
+          openExcelImport();
+        }
+      "
     />
   </div>
 </template>

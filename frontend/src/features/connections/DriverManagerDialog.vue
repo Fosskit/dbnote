@@ -90,7 +90,7 @@ async function handleInstall(driverId: DriverKind) {
           </button>
         </div>
 
-        <div v-if="error" class="rounded border border-red-800 bg-red-950/50 px-3 py-2 text-red-300">
+        <div v-if="error" class="rounded border dbn-alert-error px-3 py-2">
           {{ error }}
         </div>
 

@@ -4,7 +4,7 @@ import csv
 import io
 import json
 
-from dbnote_types import NotebookSnapshot
+from models import NotebookSnapshot
 
 
 def snapshot_to_json(snapshot: NotebookSnapshot) -> str:

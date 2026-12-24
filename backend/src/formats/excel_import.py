@@ -8,7 +8,7 @@ from typing import Any
 
 from openpyxl import load_workbook
 
-from dbnote_types import DriverKind, ExcelColumnSuggestion, ExcelPreviewResponse
+from models import DriverKind, ExcelColumnSuggestion, ExcelPreviewResponse
 
 _DATE_FORMATS = (
     "%Y-%m-%d",

@@ -2,7 +2,9 @@
 import { computed, ref } from "vue";
 import { ArrowDown, ArrowUp, Camera, ChevronLeft, ChevronRight, Database, Maximize2, Play, Square, Trash2 } from "lucide-vue-next";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
+import ProdConfirmDialog from "@/features/connections/ProdConfirmDialog.vue";
 import SqlCodeEditor from "@/features/editor/SqlCodeEditor.vue";
+import { classifySqlRiskClient } from "@/features/editor/sqlStatements";
 import {
   api,
   type ConnectionConfig,
@@ -43,9 +45,12 @@ const connOptions = computed<SelectOption<string>[]>(() => [
   ...props.connections.map((c) => ({ value: c.id, label: c.name })),
 ]);
 
-const blockDriver = computed(() => {
-  const conn = props.connections.find((c) => c.id === props.block.connectionId);
-  return conn?.driver ?? "sqlite";
+const blockConn = computed(() => props.connections.find((c) => c.id === props.block.connectionId) ?? null);
+const blockDriver = computed(() => blockConn.value?.driver ?? "sqlite");
+const prodConfirm = ref<{ open: boolean; sql: string; risk: "write" | "destructive" }>({
+  open: false,
+  sql: "",
+  risk: "write",
 });
 
 const activeSource = computed<"live" | "snapshot" | null>(() => {
@@ -78,11 +83,19 @@ const displayedRows = computed(() => {
   return snapshotPage.value?.rows ?? [];
 });
 
-async function runBlock(overrideSql?: string) {
+async function runBlock(overrideSql?: string, confirmedAllowDestructive = false, skipProdPrompt = false) {
   if (running.value) return;
   if (!props.block.connectionId) {
     error.value = "Select a connection first.";
     return;
+  }
+  const sqlToRun = overrideSql ?? props.block.sql;
+  if (!skipProdPrompt && blockConn.value?.environment === "prod") {
+    const risk = classifySqlRiskClient(sqlToRun, blockDriver.value);
+    if (risk !== "read") {
+      prodConfirm.value = { open: true, sql: sqlToRun, risk };
+      return;
+    }
   }
   const queryId = crypto.randomUUID();
   queryAbortController = new AbortController();
@@ -92,8 +105,8 @@ async function runBlock(overrideSql?: string) {
   try {
     liveResult.value = await api.executeQuery(
       props.block.connectionId,
-      overrideSql ?? props.block.sql,
-      false,
+      sqlToRun,
+      confirmedAllowDestructive,
       props.block.database ?? undefined,
       { queryId, signal: queryAbortController.signal },
     );
@@ -216,6 +229,12 @@ if (props.block.snapshot) {
           @input="block.database = ($event.target as HTMLInputElement).value || null"
           @blur="emit('save')"
         />
+        <span
+          v-if="block.kind === 'sql' && blockConn?.environment === 'prod'"
+          class="px-1.5 py-0.5 rounded border dbn-badge-prod font-semibold text-[10px] uppercase"
+        >
+          PROD
+        </span>
       </div>
 
       <div class="flex items-center gap-1">
@@ -279,7 +298,7 @@ if (props.block.snapshot) {
         @blur="emit('save')"
       />
 
-      <div v-if="error" class="rounded border border-red-800 bg-red-950/50 px-3 py-1.5 text-red-300">{{ error }}</div>
+      <div v-if="error" class="rounded border dbn-alert-error px-3 py-1.5">{{ error }}</div>
 
       <div v-if="block.kind === 'sql' && (liveResult || block.snapshot)" class="border dbn-border rounded overflow-hidden">
         <div class="flex items-center justify-between px-2.5 py-1.5 dbn-elevated border-b dbn-border">
@@ -362,5 +381,20 @@ if (props.block.snapshot) {
         </div>
       </div>
     </div>
+    <ProdConfirmDialog
+      :open="prodConfirm.open"
+      :connection-name="blockConn?.name || 'Production'"
+      :database="block.database || undefined"
+      :sql="prodConfirm.sql"
+      :risk="prodConfirm.risk"
+      @cancel="prodConfirm.open = false"
+      @confirm="
+        (allowDestr) => {
+          const sql = prodConfirm.sql;
+          prodConfirm.open = false;
+          void runBlock(sql, allowDestr, true);
+        }
+      "
+    />
   </div>
 </template>

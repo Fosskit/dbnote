@@ -1,18 +1,37 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from "vue";
-import { ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet } from "lucide-vue-next";
-import { api, type ConnectionConfig, type ConnectionGroup, type TableColumnInfo } from "@/lib/api";
+import { ChevronDown, ChevronRight, FileSpreadsheet } from "lucide-vue-next";
+import { api, type ConnectionConfig, type ConnectionGroup, type TableColumnInfo, type TableDetails } from "@/lib/api";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
 import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
+import ExplorerTableNode from "@/features/explorer/ExplorerTableNode.vue";
 import { useSchemaCache } from "@/features/editor/useSchemaCache";
 
 const props = defineProps<{
   groups: ConnectionGroup[];
   connections: ConnectionConfig[];
   activeConnectionId: string;
+  activeTable?: { connectionId: string; database?: string; tableName: string } | null;
   copiedTable?: { connectionId: string; database?: string; tableName: string } | null;
 }>();
+
+function isTableActive(connectionId: string, database: string, tableName: string): boolean {
+  if (
+    selectedExplorerNode.value?.kind === "table" &&
+    selectedExplorerNode.value.connectionId === connectionId &&
+    selectedExplorerNode.value.database === database &&
+    selectedExplorerNode.value.tableName === tableName
+  ) {
+    return true;
+  }
+  return (
+    !!props.activeTable &&
+    props.activeTable.connectionId === connectionId &&
+    (props.activeTable.database ?? "") === (database ?? "") &&
+    props.activeTable.tableName === tableName
+  );
+}
 
 const emit = defineEmits<{
   (e: "select-connection", id: string): void;
@@ -22,8 +41,10 @@ const emit = defineEmits<{
   (e: "import-excel", payload: { connectionId: string; database: string }): void;
   (e: "new-query", payload: { connectionId: string; database?: string; sql?: string }): void;
   (e: "open-table", payload: { connectionId: string; database?: string; tableName: string }): void;
+  (e: "open-table-details", payload: { connectionId: string; database?: string; tableName: string; subTab?: "columns" | "indexes" | "fks" | "triggers" | "ddl" }): void;
   (e: "copy-table", payload: { connectionId: string; database?: string; tableName: string }): void;
   (e: "paste-table", payload: { targetConnectionId: string; targetDatabase?: string }): void;
+  (e: "expanded-change", payload: { conns: string[]; dbs: string[] }): void;
   (e: "refresh"): void;
 }>();
 
@@ -123,11 +144,12 @@ function openTableMenu(ev: MouseEvent, conn: ConnectionConfig, db: string, tbl: 
   ctxMenu.y = ev.clientY;
   ctxMenu.items = [
     { id: "open-table", label: "Open Table Data", icon: "table" },
+    { id: "view-detail", label: "View Detail (DDL / Columns / Indexes)", icon: "columns" },
     { id: "select-top", label: "New SELECT Query", icon: "query" },
     { id: "div", label: "", divider: true },
     { id: "copy-table-data", label: "Copy Table Data", icon: "table", shortcut: "Ctrl+C" },
     { id: "copy-table", label: "Copy Table Name", icon: "edit" },
-    { id: "copy-fq-table", label: "Copy db.table", icon: "edit" },
+    { id: "copy-fq-table", label: "Copy Qualified Name (db.table)", icon: "edit" },
   ];
   ctxMenu.open = true;
 }
@@ -164,6 +186,7 @@ async function onSelectContext(id: string) {
     await toggleDatabase(conn.id, db);
   } else if (id === "copy-db" && db) await navigator.clipboard?.writeText(db).catch(() => undefined);
   else if (id === "open-table" && tbl) emit("open-table", { connectionId: conn.id, database: db, tableName: tbl });
+  else if (id === "view-detail" && tbl) emit("open-table-details", { connectionId: conn.id, database: db, tableName: tbl, subTab: "columns" });
   else if (id === "copy-table-data" && tbl) emit("copy-table", { connectionId: conn.id, database: db, tableName: tbl });
   else if (id === "select-top" && tbl) {
     const target = db && conn.driver !== "sqlite" ? `${db}.${tbl}` : tbl;
@@ -179,6 +202,9 @@ async function onSelectContext(id: string) {
 const databasesByConn = reactive<Record<string, string[]>>({});
 const tablesByDb = reactive<Record<string, string[]>>({});
 const columnsByTable = reactive<Record<string, TableColumnInfo[]>>({});
+const tableDetailsByKey = reactive<Record<string, TableDetails>>({});
+const loadingTableDetails = reactive<Record<string, boolean>>({});
+const tableDetailsError = reactive<Record<string, string>>({});
 const loadingConn = reactive<Record<string, boolean>>({});
 const loadingDb = reactive<Record<string, boolean>>({});
 const connError = reactive<Record<string, string>>({});
@@ -250,10 +276,39 @@ async function deleteConnection(connId: string) {
   emit("refresh");
 }
 
+function emitExpanded() {
+  emit("expanded-change", {
+    conns: Object.keys(expandedConns).filter((k) => expandedConns[k]),
+    dbs: Object.keys(expandedDbs).filter((k) => expandedDbs[k]),
+  });
+}
+
+async function hydrateExpanded(conns: string[], dbs: string[]) {
+  for (const cid of conns) {
+    expandedConns[cid] = true;
+    const conn = props.connections.find((c) => c.id === cid);
+    if (conn && !databasesByConn[cid]) {
+      await loadDatabases(conn);
+    }
+  }
+  for (const key of dbs) {
+    expandedDbs[key] = true;
+    const idx = key.indexOf(":");
+    if (idx > 0) {
+      const cid = key.slice(0, idx);
+      const db = key.slice(idx + 1);
+      if (!tablesByDb[key]) {
+        await loadTables(cid, db);
+      }
+    }
+  }
+}
+
 async function toggleConnection(conn: ConnectionConfig) {
   emit("select-connection", conn.id);
   const next = !expandedConns[conn.id];
   expandedConns[conn.id] = next;
+  emitExpanded();
   if (next && !databasesByConn[conn.id]) {
     await loadDatabases(conn);
   }
@@ -282,6 +337,7 @@ async function toggleDatabase(connId: string, db: string) {
   const key = `${connId}:${db}`;
   const next = !expandedDbs[key];
   expandedDbs[key] = next;
+  emitExpanded();
   if (next && !tablesByDb[key]) {
     await loadTables(connId, db);
   }
@@ -305,13 +361,33 @@ async function toggleTable(connId: string, db: string, tableName: string) {
   const key = `${connId}:${db}:${tableName}`;
   const next = !expandedTables[key];
   expandedTables[key] = next;
-  if (next && !columnsByTable[key]) {
+  if (next && !tableDetailsByKey[key]) {
+    loadingTableDetails[key] = true;
+    tableDetailsError[key] = "";
     try {
-      const cols = await api.listColumns(connId, tableName, db);
-      columnsByTable[key] = cols;
-      seedColumns(connId, db, tableName, cols);
-    } catch {
-      columnsByTable[key] = [];
+      const det = await api.getTableDetails(connId, tableName, db);
+      tableDetailsByKey[key] = det;
+      columnsByTable[key] = det.columns;
+      seedColumns(connId, db, tableName, det.columns);
+    } catch (err) {
+      try {
+        const cols = await api.listColumns(connId, tableName, db);
+        tableDetailsByKey[key] = {
+          tableName,
+          database: db,
+          ddl: "",
+          columns: cols,
+          indexes: [],
+          foreignKeys: [],
+          triggers: [],
+        };
+        columnsByTable[key] = cols;
+        seedColumns(connId, db, tableName, cols);
+      } catch {
+        tableDetailsError[key] = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      loadingTableDetails[key] = false;
     }
   }
 }
@@ -325,7 +401,7 @@ function toggleNewGroup() {
   showNewGroup.value = !showNewGroup.value;
 }
 
-defineExpose({ toggleNewGroup });
+defineExpose({ toggleNewGroup, hydrateExpanded });
 </script>
 
 <template>
@@ -472,44 +548,23 @@ defineExpose({ toggleNewGroup });
                 <!-- Tables under database -->
                 <div v-if="expandedDbs[`${conn.id}:${db}`]" class="pl-4 space-y-0.5">
                   <div v-if="loadingDb[`${conn.id}:${db}`]" class="text-[11px] dbn-muted px-2 py-0.5">Loading...</div>
-                  <div v-for="tbl in tablesByDb[`${conn.id}:${db}`] ?? []" :key="tbl">
-                    <div
-                      class="flex items-center justify-between px-1.5 py-0.5 rounded hover:opacity-85 cursor-pointer"
-                      @click="selectedExplorerNode = { kind: 'table', connectionId: conn.id, database: db, tableName: tbl }; toggleTable(conn.id, db, tbl)"
-                      @dblclick="emit('open-table', { connectionId: conn.id, database: db, tableName: tbl })"
-                      @contextmenu.prevent="selectedExplorerNode = { kind: 'table', connectionId: conn.id, database: db, tableName: tbl }; openTableMenu($event, conn, db, tbl)"
-                    >
-                      <span class="flex items-center gap-1.5 truncate">
-                        <ChevronDown v-if="expandedTables[`${conn.id}:${db}:${tbl}`]" class="w-3 h-3 dbn-muted" />
-                        <ChevronRight v-else class="w-3 h-3 dbn-muted" />
-                        <AppIcon name="table" size-class="w-3 h-3 text-emerald-400 flex-shrink-0" />
-                        <span class="truncate">{{ tbl }}</span>
-                      </span>
-                      <button
-                        type="button"
-                        title="Open Table"
-                        class="dbn-muted hover:opacity-100 p-0.5 rounded"
-                        @click.stop="emit('open-table', { connectionId: conn.id, database: db, tableName: tbl })"
-                      >
-                        <ExternalLink class="w-3 h-3" />
-                      </button>
-                    </div>
-                    <div v-if="expandedTables[`${conn.id}:${db}:${tbl}`]" class="pl-6 space-y-0.5">
-                      <div
-                        v-for="col in columnsByTable[`${conn.id}:${db}:${tbl}`] ?? []"
-                        :key="col.name"
-                        class="flex items-center justify-between px-1.5 py-0.5 text-[11px] dbn-muted cursor-pointer hover:opacity-100"
-                        @contextmenu.prevent="openColumnMenu($event, conn, db, tbl, col.name)"
-                      >
-                        <span class="flex items-center gap-1 truncate">
-                          <AppIcon v-if="col.primaryKey" name="key" size-class="w-2.5 h-2.5 text-amber-400 flex-shrink-0" />
-                          <AppIcon v-else name="columns" size-class="w-2.5 h-2.5 opacity-60 flex-shrink-0" />
-                          <span class="truncate">{{ col.name }}</span>
-                        </span>
-                        <span class="font-mono text-[10px] opacity-75 ml-2">{{ col.dataType }}</span>
-                      </div>
-                    </div>
-                  </div>
+                  <ExplorerTableNode
+                    v-for="tbl in tablesByDb[`${conn.id}:${db}`] ?? []"
+                    :key="tbl"
+                    :connection-id="conn.id"
+                    :database="db"
+                    :table-name="tbl"
+                    :active="isTableActive(conn.id, db, tbl)"
+                    :expanded="!!expandedTables[`${conn.id}:${db}:${tbl}`]"
+                    :loading="!!loadingTableDetails[`${conn.id}:${db}:${tbl}`]"
+                    :error="tableDetailsError[`${conn.id}:${db}:${tbl}`]"
+                    :details="tableDetailsByKey[`${conn.id}:${db}:${tbl}`]"
+                    @open-table="selectedExplorerNode = { kind: 'table', connectionId: conn.id, database: db, tableName: tbl }; emit('open-table', { connectionId: conn.id, database: db, tableName: tbl })"
+                    @toggle-expand="toggleTable(conn.id, db, tbl)"
+                    @open-details="emit('open-table-details', { connectionId: conn.id, database: db, tableName: tbl, subTab: $event })"
+                    @context-menu-table="selectedExplorerNode = { kind: 'table', connectionId: conn.id, database: db, tableName: tbl }; openTableMenu($event, conn, db, tbl)"
+                    @context-menu-column="openColumnMenu($event.ev, conn, db, tbl, $event.column)"
+                  />
                 </div>
               </div>
             </div>
@@ -591,42 +646,23 @@ defineExpose({ toggleNewGroup });
 
             <div v-if="expandedDbs[`${conn.id}:${db}`]" class="pl-4 space-y-0.5">
               <div v-if="loadingDb[`${conn.id}:${db}`]" class="text-[11px] dbn-muted px-2 py-0.5">Loading...</div>
-              <div v-for="tbl in tablesByDb[`${conn.id}:${db}`] ?? []" :key="tbl">
-                <div
-                  class="flex items-center justify-between px-1.5 py-0.5 rounded hover:opacity-85 cursor-pointer"
-                  @click="toggleTable(conn.id, db, tbl)"
-                  @dblclick="emit('open-table', { connectionId: conn.id, database: db, tableName: tbl })"
-                >
-                  <span class="flex items-center gap-1.5 truncate">
-                    <ChevronDown v-if="expandedTables[`${conn.id}:${db}:${tbl}`]" class="w-3 h-3 dbn-muted" />
-                    <ChevronRight v-else class="w-3 h-3 dbn-muted" />
-                    <AppIcon name="table" size-class="w-3 h-3 text-emerald-400 flex-shrink-0" />
-                    <span class="truncate">{{ tbl }}</span>
-                  </span>
-                  <button
-                    type="button"
-                    title="Open Table"
-                    class="dbn-muted hover:opacity-100 p-0.5 rounded"
-                    @click.stop="emit('open-table', { connectionId: conn.id, database: db, tableName: tbl })"
-                  >
-                    <ExternalLink class="w-3 h-3" />
-                  </button>
-                </div>
-                <div v-if="expandedTables[`${conn.id}:${db}:${tbl}`]" class="pl-6 space-y-0.5">
-                  <div
-                    v-for="col in columnsByTable[`${conn.id}:${db}:${tbl}`] ?? []"
-                    :key="col.name"
-                    class="flex items-center justify-between px-1.5 py-0.5 text-[11px] dbn-muted"
-                  >
-                    <span class="flex items-center gap-1 truncate">
-                      <AppIcon v-if="col.primaryKey" name="key" size-class="w-2.5 h-2.5 text-amber-400 flex-shrink-0" />
-                      <AppIcon v-else name="columns" size-class="w-2.5 h-2.5 opacity-60 flex-shrink-0" />
-                      <span class="truncate">{{ col.name }}</span>
-                    </span>
-                    <span class="font-mono text-[10px] opacity-75 ml-2">{{ col.dataType }}</span>
-                  </div>
-                </div>
-              </div>
+              <ExplorerTableNode
+                v-for="tbl in tablesByDb[`${conn.id}:${db}`] ?? []"
+                :key="tbl"
+                :connection-id="conn.id"
+                :database="db"
+                :table-name="tbl"
+                :active="isTableActive(conn.id, db, tbl)"
+                :expanded="!!expandedTables[`${conn.id}:${db}:${tbl}`]"
+                :loading="!!loadingTableDetails[`${conn.id}:${db}:${tbl}`]"
+                :error="tableDetailsError[`${conn.id}:${db}:${tbl}`]"
+                :details="tableDetailsByKey[`${conn.id}:${db}:${tbl}`]"
+                @open-table="selectedExplorerNode = { kind: 'table', connectionId: conn.id, database: db, tableName: tbl }; emit('open-table', { connectionId: conn.id, database: db, tableName: tbl })"
+                @toggle-expand="toggleTable(conn.id, db, tbl)"
+                @open-details="emit('open-table-details', { connectionId: conn.id, database: db, tableName: tbl, subTab: $event })"
+                @context-menu-table="selectedExplorerNode = { kind: 'table', connectionId: conn.id, database: db, tableName: tbl }; openTableMenu($event, conn, db, tbl)"
+                @context-menu-column="openColumnMenu($event.ev, conn, db, tbl, $event.column)"
+              />
             </div>
           </div>
         </div>

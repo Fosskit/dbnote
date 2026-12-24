@@ -20,7 +20,6 @@ const emit = defineEmits<{
   (e: "refresh-sql-files"): void;
   (e: "refresh-active-connections"): void;
   (e: "refresh-snapshots"): void;
-  (e: "clear-finished-jobs"): void;
 }>();
 </script>
 
@@ -88,14 +87,5 @@ const emit = defineEmits<{
     @click.stop="emit('refresh-snapshots')"
   >
     <AppIcon name="refresh" size-class="w-3.5 h-3.5" />
-  </button>
-  <button
-    v-else-if="panelId === 'jobs'"
-    type="button"
-    class="p-0.5 rounded hover:opacity-100"
-    title="Clear Finished Jobs"
-    @click.stop="emit('clear-finished-jobs')"
-  >
-    <AppIcon name="trash" size-class="w-3.5 h-3.5" />
   </button>
 </template>

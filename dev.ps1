@@ -24,7 +24,7 @@ Start-Sleep -Seconds 2
 
 # 2. Start Python backend (--reload) + Windows desktop shell (or browser-only with -Web)
 if ($Web) {
-  $backendCmd = "Set-Location '$root'; `$env:PYTHONPATH='$root\backend\src'; & '$pythonExe' -m uvicorn dbnote_api:app --host 127.0.0.1 --port 8787 --reload --reload-dir '$root\backend\src'"
+  $backendCmd = "Set-Location '$root'; `$env:PYTHONPATH='$root\backend\src'; & '$pythonExe' -m uvicorn api:app --host 127.0.0.1 --port 8787 --reload --reload-dir '$root\backend\src'"
 } else {
   $backendCmd = "Set-Location '$root'; & '$pythonExe' desktop_win.py --dev"
 }

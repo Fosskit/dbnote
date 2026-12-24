@@ -12,7 +12,7 @@ export function createSqlEditorTheme(mode: ThemeMode) {
         backgroundColor: "var(--dbn-input)",
         color: "var(--dbn-text)",
         fontSize: "12px",
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+        fontFamily: "var(--dbn-font-mono)",
         minHeight: "inherit",
         height: "100%",
       },
@@ -56,7 +56,7 @@ export function createSqlEditorTheme(mode: ThemeMode) {
         color: "var(--dbn-text)",
       },
       ".cm-completionLabel": {
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+        fontFamily: "var(--dbn-font-mono)",
         fontSize: "12px",
       },
       ".cm-completionDetail": {
