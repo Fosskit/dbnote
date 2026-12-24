@@ -50,6 +50,8 @@ async def execute_excel_import(req: ExcelImportRequest) -> ExcelImportResult:
         raise HTTPException(status_code=404, detail="Connection not found")
     if conn.read_only:
         raise HTTPException(status_code=403, detail="Connection is read-only; Excel import is blocked.")
+    if conn.environment == "prod" and not req.allow_destructive:
+        raise HTTPException(status_code=403, detail="Target connection is Production. Confirm execution first.")
     if req.mode == "create":
         indices = [c.source_index for c in req.new_columns if c.include and c.target_name.strip()]
     else:
@@ -134,6 +136,8 @@ async def transfer_rows_endpoint(req: RowsTransferRequest) -> TransferResult:
         raise HTTPException(status_code=404, detail="Target connection not found")
     if conn.read_only:
         raise HTTPException(status_code=403, detail="Target connection is read-only.")
+    if conn.environment == "prod" and not req.allow_destructive:
+        raise HTTPException(status_code=403, detail="Target connection is Production. Confirm execution first.")
 
     is_create = req.strategy in ("create", "drop_create")
     indices = (
@@ -192,6 +196,8 @@ async def transfer_table_endpoint(req: TableTransferRequest) -> TransferResult:
         raise HTTPException(status_code=404, detail="Target connection not found")
     if tgt_conn.read_only:
         raise HTTPException(status_code=403, detail="Target connection is read-only.")
+    if tgt_conn.environment == "prod" and not req.allow_destructive:
+        raise HTTPException(status_code=403, detail="Target connection is Production. Confirm execution first.")
 
     is_create = req.strategy in ("create", "drop_create")
     indices = (

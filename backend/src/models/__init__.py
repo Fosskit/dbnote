@@ -410,6 +410,7 @@ class ExcelImportRequest(CamelModel):
     has_header: bool = True
     batch_size: int = 500
     auto_id_pk: bool = False
+    allow_destructive: bool = False
     new_columns: list[ExcelNewColumnSpec] = []
     mappings: list[ExcelColumnMapping] = []
 
@@ -513,6 +514,7 @@ class TableTransferRequest(CamelModel):
     disable_unique_checks: bool = False
     insert_ignore: bool = False
     mode: Literal["realtime", "background"] = "realtime"
+    allow_destructive: bool = False
     new_columns: list[ExcelNewColumnSpec] = []
     mappings: list[ExcelColumnMapping] = []
 

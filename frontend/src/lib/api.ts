@@ -373,6 +373,7 @@ export interface ExcelImportRequest {
   hasHeader: boolean;
   batchSize?: number;
   autoIdPk?: boolean;
+  allowDestructive?: boolean;
   newColumns?: ExcelNewColumnSpec[];
   mappings?: ExcelColumnMapping[];
 }
@@ -450,6 +451,7 @@ export interface RowsTransferRequest {
   batchSize?: number;
   columns: string[];
   rows: unknown[][];
+  allowDestructive?: boolean;
   newColumns?: ExcelNewColumnSpec[];
   mappings?: ExcelColumnMapping[];
 }
@@ -469,6 +471,7 @@ export interface TableTransferRequest {
   disableUniqueChecks?: boolean;
   insertIgnore?: boolean;
   mode?: ExecutionMode;
+  allowDestructive?: boolean;
   newColumns?: ExcelNewColumnSpec[];
   mappings?: ExcelColumnMapping[];
 }

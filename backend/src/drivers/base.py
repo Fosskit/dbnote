@@ -324,7 +324,7 @@ async def stream_transfer_table(
                                 )
                             )
                     elif not is_create and not eff_maps:
-                        eff_maps = [ExcelColumnMapping(source_index=i, target_column=c) for i, c in enumerate(cols)]
+                        eff_maps = [ExcelColumnMapping(source_index=i, source_name=c, target_column=c) for i, c in enumerate(cols)]
 
                     indices = (
                         [c.source_index for c in eff_new_cols if c.include and c.target_name.strip()]

@@ -456,6 +456,11 @@ class MariaDbDriver:
                 yield payload
         finally:
             stop_event.set()
+            while not queue.empty():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
 
     def create_batch_writer(
         self,
