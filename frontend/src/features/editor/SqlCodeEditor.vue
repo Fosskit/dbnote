@@ -455,7 +455,7 @@ defineExpose({
       ref="hostRef"
       class="w-full flex-1 overflow-auto cursor-text"
       :style="{ minHeight }"
-      @click="focusEditor"
+      @click.self="focusEditor"
     />
   </div>
 </template>

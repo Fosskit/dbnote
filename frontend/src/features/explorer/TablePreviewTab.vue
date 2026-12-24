@@ -54,6 +54,7 @@ const selectedRowIndex = ref<number | null>(null);
 const editingCell = ref<{ rowIdx: number; colIdx: number } | null>(null);
 const editingValue = ref("");
 const stagedEdits = reactive<Record<string, unknown>>({});
+const autoEditKey = ref<string | null>(null);
 const insertedRows = ref<Array<Record<string, unknown>>>([]);
 const deletedRowIndices = ref<Set<number>>(new Set());
 
@@ -148,7 +149,9 @@ async function commitCellEdit() {
 
   if (txMode.value === "auto") {
     if (props.environment === "prod") {
-      stagedEdits[`${rowIdx}:${colIdx}`] = nextVal;
+      const key = `${rowIdx}:${colIdx}`;
+      autoEditKey.value = key;
+      stagedEdits[key] = nextVal;
       await commitAllChanges();
       return;
     }
@@ -551,10 +554,19 @@ onMounted(() => {
       :database="database"
       :sql="prodConfirm.sql"
       :risk="prodConfirm.risk"
-      @cancel="prodConfirm.open = false"
+      @cancel="
+        () => {
+          prodConfirm.open = false;
+          if (autoEditKey) {
+            delete stagedEdits[autoEditKey];
+            autoEditKey = null;
+          }
+        }
+      "
       @confirm="
         (allowDestr) => {
           prodConfirm.open = false;
+          autoEditKey = null;
           void commitAllChanges(allowDestr, true);
         }
       "

@@ -1218,7 +1218,6 @@ const dockCommonListeners = {
           refresh();
         }
       "
-      @open-table="openTableTab($event)"
     />
     <AppearanceDialog v-model:open="appearanceDialogOpen" />
     <UpdateDialog

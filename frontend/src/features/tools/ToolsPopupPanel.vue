@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   Archive,
   ArrowDown,
@@ -283,6 +283,7 @@ watch(
     if (!isOpen) return;
     errorMsg.value = null;
     runResult.value = null;
+    allowProdDestructive.value = false;
     if (!srcConnId.value) {
       srcConnId.value = props.initialConnectionId || sqlConnections.value[0]?.id || "";
     }
@@ -316,6 +317,7 @@ watch([srcConnId, srcDb], () => {
   void loadSrcTables();
 });
 watch(tgtConnId, () => {
+  allowProdDestructive.value = false;
   if (hydrating.value) return;
   void loadTgtDatabases();
 });
@@ -523,19 +525,31 @@ async function applyConfigToEditor(kind: TaskKind, c: Record<string, unknown>) {
       tgtConnId.value = String(c.targetConnectionId);
       await loadTgtDatabases();
     }
-    if (c.sourceDatabase) {
-      srcDb.value = String(c.sourceDatabase);
+    const nextSrcDb = c.sourceDatabase ? String(c.sourceDatabase) : c.database ? String(c.database) : "";
+    if (nextSrcDb) {
+      srcDb.value = nextSrcDb;
+    }
+    if (nextSrc || nextSrcDb) {
       await loadSrcTables();
     }
     if (c.targetDatabase) tgtDb.value = String(c.targetDatabase);
     if (c.strategy) transferStrategy.value = String(c.strategy) as TransferStrategy;
     if (c.batchSize) batchSize.value = Number(c.batchSize);
+    if (typeof c.tablePrefix === "string") tablePrefix.value = c.tablePrefix;
+    if (typeof c.disableForeignKeys === "boolean") transferDisableFk.value = c.disableForeignKeys;
+    if (typeof c.disableUniqueChecks === "boolean") transferDisableUnique.value = c.disableUniqueChecks;
+    if (typeof c.insertIgnore === "boolean") transferInsertIgnore.value = c.insertIgnore;
     if (Array.isArray(c.tables)) selectedTables.value = c.tables.map(String);
-    if (c.outputPath && kind === "export") exportOutputPath.value = String(c.outputPath);
-    if (c.format && kind === "export") exportFormat.value = String(c.format) as "csv" | "json" | "xlsx" | "sql";
+    if (kind === "export") {
+      if (c.outputPath) exportOutputPath.value = String(c.outputPath);
+      if (c.format) exportFormat.value = String(c.format) as "csv" | "json" | "xlsx" | "sql";
+      if (typeof c.sql === "string") exportSql.value = c.sql;
+      if (typeof c.includeHeaders === "boolean") exportIncludeHeaders.value = c.includeHeaders;
+    }
     if (kind === "import") {
       if (c.filePath) importFilePath.value = String(c.filePath);
       if (c.targetTable) importTargetTable.value = String(c.targetTable);
+      if (typeof c.autoIdPk === "boolean") importAutoIdPk.value = c.autoIdPk;
     }
     if (kind === "backup") {
       backupConfig.value = { ...backupConfig.value, ...(c as Partial<BackupDumpConfig>) };
@@ -544,6 +558,7 @@ async function applyConfigToEditor(kind: TaskKind, c: Record<string, unknown>) {
       dumpConfig.value = { ...dumpConfig.value, ...(c as Partial<BackupDumpConfig>) };
     }
   } finally {
+    await nextTick();
     hydrating.value = false;
   }
 }
@@ -673,13 +688,18 @@ async function saveTaskList() {
     autoExecute,
     steps: listSteps.value.map((s, i) => ({ ...s, order: i })),
   };
-  if (editingListId.value) {
-    await api.updateTaskList(editingListId.value, payload);
-  } else {
-    await api.createTaskList(payload);
+  errorMsg.value = null;
+  try {
+    if (editingListId.value) {
+      await api.updateTaskList(editingListId.value, payload);
+    } else {
+      await api.createTaskList(payload);
+    }
+    resetListBuilder();
+    await refreshTasksAndLists();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
   }
-  resetListBuilder();
-  await refreshTasksAndLists();
 }
 
 async function runList(tl: TaskList, mode: ExecutionMode, allowDestructive = false) {

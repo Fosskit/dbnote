@@ -136,14 +136,36 @@ function sanitizeTableName(raw: string): string {
 
 watch(
   () => props.open,
-  (isOpen) => {
+  async (isOpen) => {
     if (!isOpen) return;
     errorMsg.value = null;
     importResult.value = null;
-    targetConnectionId.value = props.initialConnectionId || sqlConnections.value[0]?.id || "";
+    prodConfirmed.value = false;
+    const nextConnId = props.initialConnectionId || sqlConnections.value[0]?.id || "";
+    const sameConn = targetConnectionId.value === nextConnId;
+    targetConnectionId.value = nextConnId;
     targetDatabase.value = props.initialDatabase || "";
+    if (sameConn && nextConnId && targetDatabase.value) {
+      try {
+        existingTables.value = await api.listTables(nextConnId, targetDatabase.value);
+      } catch {
+        existingTables.value = [];
+      }
+    }
   },
 );
+
+watch(currentDriver, () => {
+  if (contentBase64.value) {
+    void loadPreview();
+  }
+});
+
+watch(mode, (m) => {
+  if (m !== "create" && activeSubTab.value === "ddl") {
+    activeSubTab.value = "columns";
+  }
+});
 
 watch(targetConnectionId, async (cid) => {
   prodConfirmed.value = false;
@@ -347,6 +369,7 @@ async function runImport() {
       sheetName: selectedSheet.value,
       hasHeader: hasHeader.value,
       autoIdPk: mode.value === "create" ? autoIdPk.value : false,
+      allowDestructive: isTargetProd.value ? prodConfirmed.value : false,
       newColumns: mode.value === "create" ? newColumns.value : [],
       mappings: mode.value === "existing" ? mappings.value : [],
     });

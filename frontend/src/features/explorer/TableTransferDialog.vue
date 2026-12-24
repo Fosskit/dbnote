@@ -3,10 +3,8 @@ import { computed, ref, watch } from "vue";
 import {
   AlertCircle,
   ArrowRight,
-  CheckCircle2,
   Database,
   KeyRound,
-  Table2,
   X,
 } from "lucide-vue-next";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
@@ -19,7 +17,6 @@ import {
   type ExcelColumnSuggestion,
   type ExcelNewColumnSpec,
   type TableColumnInfo,
-  type TransferResult,
   type TransferStrategy,
 } from "@/lib/api";
 
@@ -44,7 +41,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "transferred", payload: { connectionId: string; database?: string; tableName: string }): void;
-  (e: "open-table", payload: { connectionId: string; database?: string; tableName: string }): void;
 }>();
 
 const targetConnectionId = ref("");
@@ -73,7 +69,6 @@ const activeSubTab = ref<"columns" | "ddl">("columns");
 const transferring = ref(false);
 const prodConfirmed = ref(false);
 const errorMsg = ref<string | null>(null);
-const result = ref<TransferResult | null>(null);
 
 const isTargetProd = computed(() => selectedConnection.value?.environment === "prod");
 
@@ -278,27 +273,48 @@ async function loadSourceInference() {
     }
   }
 
-  const res = await api.inferTransferColumns({
-    columns: cols,
-    rows: sampleRows.slice(0, 200),
-    driver: currentDriver.value,
-  });
-  inferred.value = res;
-  newColumns.value = res.map((c) => ({
-    sourceIndex: c.sourceIndex,
-    sourceName: c.sourceName,
-    targetName: c.targetName,
-    dataType: c.inferredType,
-    nullable: c.nullable,
-    primaryKey: false,
-    indexed: false,
-    include: true,
-    autoIncrement: false,
-    defaultValue: null,
-    extra: "",
-    comment: null,
-  }));
-  autoMatchMappings();
+  try {
+    const res = await api.inferTransferColumns({
+      columns: cols,
+      rows: sampleRows.slice(0, 200),
+      driver: currentDriver.value,
+    });
+    inferred.value = res;
+    newColumns.value = res.map((c) => ({
+      sourceIndex: c.sourceIndex,
+      sourceName: c.sourceName,
+      targetName: c.targetName,
+      dataType: c.inferredType,
+      nullable: c.nullable,
+      primaryKey: false,
+      indexed: false,
+      include: true,
+      autoIncrement: false,
+      defaultValue: null,
+      extra: "",
+      comment: null,
+    }));
+    autoMatchMappings();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
+  }
+}
+
+async function refreshTargetDatabasesAndTables(cid: string) {
+  databases.value = [];
+  existingTables.value = [];
+  existingColumns.value = [];
+  if (!cid) return;
+  const dbs = await api.listDatabases(cid);
+  databases.value = dbs;
+  if (!targetDatabase.value || !dbs.includes(targetDatabase.value)) {
+    const connDb = selectedConnection.value?.database;
+    targetDatabase.value = connDb && dbs.includes(connDb) ? connDb : dbs[0] || "";
+  }
+  if (targetDatabase.value) {
+    const tbls = await api.listTables(cid, targetDatabase.value);
+    existingTables.value = tbls;
+  }
 }
 
 watch(
@@ -306,10 +322,13 @@ watch(
   async (isOpen) => {
     if (!isOpen || !props.source) return;
     errorMsg.value = null;
-    result.value = null;
+    prodConfirmed.value = false;
+    activeSubTab.value = "columns";
     strategy.value = "create";
-    targetConnectionId.value =
+    const nextConnId =
       props.initialTargetConnectionId || props.source.sourceConnectionId || sqlConnections.value[0]?.id || "";
+    const sameConn = targetConnectionId.value === nextConnId;
+    targetConnectionId.value = nextConnId;
     targetDatabase.value = props.initialTargetDatabase || props.source.sourceDatabase || "";
 
     const baseName = props.source.sourceTable || "query_export";
@@ -318,9 +337,22 @@ watch(
       targetConnectionId.value === props.source.sourceConnectionId &&
       targetDatabase.value === props.source.sourceDatabase;
     targetTableInput.value = sameDb ? `${baseName}_copy` : baseName;
-    await loadSourceInference();
+    if (sameConn && nextConnId) {
+      try {
+        await refreshTargetDatabasesAndTables(nextConnId);
+      } catch (err) {
+        errorMsg.value = err instanceof Error ? err.message : String(err);
+      }
+      await loadSourceInference();
+    }
   },
 );
+
+watch(isCreateStrategy, (isCreate) => {
+  if (!isCreate && activeSubTab.value === "ddl") {
+    activeSubTab.value = "columns";
+  }
+});
 
 watch(targetConnectionId, async (cid) => {
   prodConfirmed.value = false;
@@ -468,10 +500,10 @@ async function runTransfer() {
   if (!canExecute.value || !props.source) return;
   transferring.value = true;
   errorMsg.value = null;
-  result.value = null;
   try {
+    let transferRes;
     if (props.source.kind === "table") {
-      result.value = await api.transferTable({
+      transferRes = await api.transferTable({
         sourceConnectionId: props.source.sourceConnectionId!,
         sourceDatabase: props.source.sourceDatabase,
         sourceTable: props.source.sourceTable!,
@@ -486,16 +518,18 @@ async function runTransfer() {
         disableUniqueChecks: disableUniqueChecks.value,
         insertIgnore: insertIgnore.value,
         mode: "background",
+        allowDestructive: isTargetProd.value ? prodConfirmed.value : false,
         newColumns: isCreateStrategy.value ? newColumns.value : [],
         mappings: isCreateStrategy.value ? [] : mappings.value,
       });
     } else {
-      result.value = await api.transferRows({
+      transferRes = await api.transferRows({
         targetConnectionId: targetConnectionId.value,
         targetDatabase: targetDatabase.value || undefined,
         targetTable: resolvedTargetTable.value,
         strategy: strategy.value,
         autoIdPk: isCreateStrategy.value ? autoIdPk.value : false,
+        allowDestructive: isTargetProd.value ? prodConfirmed.value : false,
         columns: props.source.columns,
         rows: props.source.rows,
         newColumns: isCreateStrategy.value ? newColumns.value : [],
@@ -505,7 +539,7 @@ async function runTransfer() {
     emit("transferred", {
       connectionId: targetConnectionId.value,
       database: targetDatabase.value || undefined,
-      tableName: result.value.tableName,
+      tableName: transferRes.tableName,
     });
     emit("close");
   } catch (err) {
@@ -757,33 +791,6 @@ async function runTransfer() {
         >
           <AlertCircle class="w-4 h-4 flex-shrink-0" />
           <span class="truncate">{{ errorMsg }}</span>
-        </div>
-
-        <div
-          v-if="result"
-          class="flex items-center justify-between gap-2 rounded-md border dbn-alert-success px-3 py-2 flex-shrink-0"
-        >
-          <div class="flex items-center gap-2">
-            <CheckCircle2 class="w-4 h-4 flex-shrink-0" />
-            <span>
-              Transferred <strong>{{ result.insertedRows.toLocaleString() }}</strong> rows into
-              <strong>{{ result.tableName }}</strong> ({{ result.strategy }}).
-            </span>
-          </div>
-          <button
-            type="button"
-            class="px-2.5 py-1 rounded dbn-accent-btn text-xs inline-flex items-center gap-1"
-            @click="
-              emit('open-table', {
-                connectionId: targetConnectionId,
-                database: targetDatabase || undefined,
-                tableName: result.tableName,
-              });
-              emit('close');
-            "
-          >
-            <Table2 class="w-3.5 h-3.5" /> Open Table
-          </button>
         </div>
       </div>
 
