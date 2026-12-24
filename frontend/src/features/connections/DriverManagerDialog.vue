@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
-import { CheckCircle2, Download, RefreshCw, X } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
+import { CheckCircle2, Download, Loader2, RefreshCw, Settings2, X } from "lucide-vue-next";
+import AppIcon from "@/components/ui/AppIcon.vue";
 import { api, type DriverKind, type DriverStatus } from "@/lib/api";
 
 const props = defineProps<{ open: boolean }>();
@@ -8,9 +9,12 @@ const emit = defineEmits<{ (e: "update:open", value: boolean): void }>();
 
 const drivers = ref<DriverStatus[]>([]);
 const manifestUrl = ref("");
+const showManifestConfig = ref(false);
 const loading = ref(false);
 const installingId = ref<DriverKind | null>(null);
 const error = ref<string | null>(null);
+
+const installedCount = computed(() => drivers.value.filter((d) => d.installed).length);
 
 async function load() {
   loading.value = true;
@@ -63,53 +67,94 @@ async function handleInstall(driverId: DriverKind) {
 </script>
 
 <template>
-  <div v-if="open" class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-    <div class="w-full max-w-2xl rounded-lg border dbn-elevated shadow-xl">
-      <div class="flex items-center justify-between px-4 py-3 border-b dbn-border">
-        <h2 class="text-sm font-semibold">Driver Manager (Dynamic Download)</h2>
-        <button type="button" class="dbn-muted hover:opacity-80" @click="emit('update:open', false)">
-          <X class="w-4 h-4" />
-        </button>
+  <div
+    v-if="open"
+    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+    @mousedown.self="emit('update:open', false)"
+  >
+    <div class="w-full max-w-2xl dbn-panel-card border dbn-border dbn-panel shadow-2xl overflow-hidden text-xs">
+      <!-- Header -->
+      <div class="flex items-center justify-between px-4 py-3 border-b dbn-border dbn-elevated">
+        <div class="flex items-center gap-2">
+          <AppIcon name="drivers" size-class="w-4 h-4 text-sky-400" />
+          <h2 class="text-sm font-semibold">Driver Manager</h2>
+          <span class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px] dbn-muted">
+            {{ installedCount }} / {{ drivers.length }} ready
+          </span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            class="px-2 py-1 rounded border text-[11px] inline-flex items-center gap-1 transition-colors"
+            :class="showManifestConfig ? 'dbn-accent-active' : 'dbn-border dbn-panel dbn-muted hover:opacity-100'"
+            title="Configure custom driver manifest URL"
+            @click="showManifestConfig = !showManifestConfig"
+          >
+            <Settings2 class="w-3 h-3" />
+            <span>Manifest</span>
+          </button>
+          <button type="button" class="p-1 rounded dbn-muted hover:opacity-100" @click="emit('update:open', false)">
+            <X class="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
-      <div class="p-4 space-y-3 text-xs">
-        <div class="flex items-center gap-2">
+      <div class="p-4 space-y-3">
+        <!-- Optional Custom Manifest URL -->
+        <div v-if="showManifestConfig" class="flex items-center gap-2 p-2.5 rounded-lg border dbn-border dbn-elevated">
           <input
             v-model="manifestUrl"
             class="flex-1 rounded border dbn-input px-2.5 py-1.5 font-mono"
-            placeholder="Optional dynamic driver manifest URL (https://.../manifest.json)"
+            placeholder="Custom driver manifest URL (https://.../manifest.json)"
           />
           <button
             type="button"
-            class="px-3 py-1.5 rounded border dbn-border inline-flex items-center gap-1.5"
+            class="px-3 py-1.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1.5 hover:opacity-90 disabled:opacity-50"
             :disabled="loading || !manifestUrl.trim()"
             @click="handleRefreshManifest"
           >
-            <RefreshCw class="w-3.5 h-3.5" />
-            Sync Manifest
+            <Loader2 v-if="loading" class="w-3.5 h-3.5 animate-spin" />
+            <RefreshCw v-else class="w-3.5 h-3.5" />
+            Sync
           </button>
         </div>
 
-        <div v-if="error" class="rounded border dbn-alert-error px-3 py-2">
+        <div v-if="error" class="rounded border dbn-alert-error px-3 py-2 break-words">
           {{ error }}
         </div>
 
-        <div class="border dbn-border rounded divide-y dbn-border max-h-80 overflow-y-auto dbn-panel">
-          <div v-for="drv in drivers" :key="drv.id" class="flex items-center justify-between px-3 py-2.5">
-            <div>
-              <div class="font-medium flex items-center gap-2">
-                <span>{{ drv.name }}</span>
-                <span class="text-[11px] font-mono dbn-muted">{{ drv.packageName }}</span>
-                <span v-if="drv.version" class="text-[11px] text-emerald-500">v{{ drv.version }}</span>
+        <!-- Driver Cards -->
+        <div v-if="loading && drivers.length === 0" class="py-8 text-center dbn-muted flex items-center justify-center gap-2">
+          <Loader2 class="w-4 h-4 animate-spin" /> Loading drivers...
+        </div>
+        <div v-else class="space-y-2 max-h-96 overflow-y-auto pr-0.5">
+          <div
+            v-for="drv in drivers"
+            :key="drv.id"
+            class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border dbn-border dbn-elevated"
+          >
+            <div class="min-w-0 space-y-0.5">
+              <div class="font-medium flex items-center gap-2 flex-wrap">
+                <span class="text-xs font-semibold">{{ drv.name }}</span>
+                <span class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px] font-mono dbn-muted">
+                  {{ drv.packageName }}
+                </span>
+                <span v-if="drv.builtIn" class="px-1.5 py-0.5 rounded border dbn-border text-[10px] dbn-muted">
+                  Built-in
+                </span>
+                <span v-if="drv.version" class="text-[11px] font-mono dbn-text-success">
+                  v{{ drv.version }}
+                </span>
               </div>
-              <div v-if="drv.downloadUrl" class="text-[11px] dbn-muted truncate max-w-md">
+              <div v-if="drv.downloadUrl" class="text-[10px] font-mono dbn-muted truncate max-w-md">
                 {{ drv.downloadUrl }}
               </div>
             </div>
-            <div>
+
+            <div class="flex-shrink-0">
               <span
                 v-if="drv.installed"
-                class="inline-flex items-center gap-1 text-emerald-500 font-medium px-2 py-1"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded border dbn-alert-success text-[11px] font-medium"
               >
                 <CheckCircle2 class="w-3.5 h-3.5" />
                 Installed
@@ -117,11 +162,12 @@ async function handleInstall(driverId: DriverKind) {
               <button
                 v-else
                 type="button"
-                class="px-2.5 py-1 rounded dbn-accent-btn font-medium inline-flex items-center gap-1 disabled:opacity-50"
+                class="px-3 py-1.5 rounded dbn-accent-btn font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                 :disabled="installingId === drv.id"
                 @click="handleInstall(drv.id)"
               >
-                <Download class="w-3.5 h-3.5" />
+                <Loader2 v-if="installingId === drv.id" class="w-3.5 h-3.5 animate-spin" />
+                <Download v-else class="w-3.5 h-3.5" />
                 {{ installingId === drv.id ? "Installing..." : "Install" }}
               </button>
             </div>

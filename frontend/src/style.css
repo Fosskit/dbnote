@@ -194,3 +194,12 @@ button:disabled,
 *::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+.dbn-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.dbn-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

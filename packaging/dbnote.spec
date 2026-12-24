@@ -35,11 +35,14 @@ hiddenimports = [
     "httpx",
 ]
 
-for pkg in ("webview", "sqlglot", "uvicorn", "fastapi", "pydantic"):
-    d, b, h = collect_all(pkg)
-    datas += d
-    binaries += b
-    hiddenimports += h
+for pkg in ("webview", "sqlglot", "uvicorn", "fastapi", "pydantic", "pymysql", "clickhouse_connect", "redis"):
+    try:
+        d, b, h = collect_all(pkg)
+        datas += d
+        binaries += b
+        hiddenimports += h
+    except Exception:
+        pass
 
 a = Analysis(
     [str(ROOT / "desktop_win.py")],

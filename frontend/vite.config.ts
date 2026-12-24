@@ -10,6 +10,19 @@ export default defineConfig({
       "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("@codemirror") || id.includes("@lezer")) return "vendor-codemirror";
+          if (id.includes("lucide-vue-next") || id.includes("@iconify")) return "vendor-icons";
+          if (id.includes("sql-formatter")) return "vendor-sql-formatter";
+          if (id.includes("vue") || id.includes("pinia")) return "vendor-vue";
+        },
+      },
+    },
+  },
   server: {
     proxy: {
       "/api": {

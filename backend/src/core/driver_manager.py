@@ -6,7 +6,10 @@ import importlib
 import importlib.metadata
 import json
 import os
+import re
+import shutil
 import sys
+import zipfile
 from pathlib import Path
 
 import httpx
@@ -138,6 +141,48 @@ class DriverManager:
             )
         return statuses
 
+    async def _install_wheel_direct(self, pkg_spec: str, download_url: str | None, sha256: str | None) -> None:
+        """Download and extract a wheel (.whl) directly into self._packages_dir (no python/pip needed)."""
+        wheel_bytes: bytes | None = None
+        if download_url and download_url.lower().endswith(".whl"):
+            async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+                resp = await client.get(download_url)
+                resp.raise_for_status()
+                wheel_bytes = resp.content
+        else:
+            pkg_name = re.split(r"[<>=\[!~\s]", pkg_spec.strip(), maxsplit=1)[0]
+            pypi_url = f"https://pypi.org/pypi/{pkg_name}/json"
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+                meta = (await client.get(pypi_url)).json()
+                urls = meta.get("urls") or []
+                wheel_entry = next(
+                    (
+                        u
+                        for u in urls
+                        if u.get("packagetype") == "bdist_wheel"
+                        and ("none-any.whl" in str(u.get("filename", "")) or (sys.platform == "win32" and "win_amd64" in str(u.get("filename", ""))))
+                    ),
+                    None,
+                )
+                if not wheel_entry:
+                    wheel_entry = next((u for u in urls if u.get("packagetype") == "bdist_wheel"), None)
+                if not wheel_entry or not wheel_entry.get("url"):
+                    raise RuntimeError(f"No compatible wheel found on PyPI for {pkg_name}")
+                resp = await client.get(str(wheel_entry["url"]))
+                resp.raise_for_status()
+                wheel_bytes = resp.content
+
+        if sha256:
+            digest = hashlib.sha256(wheel_bytes).hexdigest()
+            if digest.lower() != sha256.lower():
+                raise ValueError(f"SHA-256 mismatch: expected {sha256}, got {digest}")
+
+        self._downloads_dir.mkdir(parents=True, exist_ok=True)
+        tmp_whl = self._downloads_dir / f"pkg_{hashlib.sha256(wheel_bytes).hexdigest()[:8]}.whl"
+        tmp_whl.write_bytes(wheel_bytes)
+        with zipfile.ZipFile(tmp_whl, "r") as zf:
+            zf.extractall(self._packages_dir)
+
     async def install_driver(self, driver_id: DriverKind) -> DriverStatus:
         manifest = self.load_manifest()
         desc = next((d for d in manifest.drivers if d.id == driver_id), None)
@@ -147,38 +192,49 @@ class DriverManager:
         self._ensure_sys_path()
         target_spec = desc.package_name
 
-        if desc.download_url:
-            self._downloads_dir.mkdir(parents=True, exist_ok=True)
-            filename = desc.download_url.split("/")[-1].split("?")[0] or f"{driver_id}.whl"
-            dest = self._downloads_dir / filename
-            async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
-                resp = await client.get(desc.download_url)
-                resp.raise_for_status()
-                data = resp.content
-            if desc.sha256:
-                digest = hashlib.sha256(data).hexdigest()
-                if digest.lower() != desc.sha256.lower():
-                    raise ValueError(
-                        f"SHA-256 mismatch for {driver_id}: expected {desc.sha256}, got {digest}"
-                    )
-            dest.write_bytes(data)
-            target_spec = str(dest)
+        if not getattr(sys, "frozen", False):
+            python_exe = sys.executable
+        else:
+            python_exe = shutil.which("python") or shutil.which("python3") or ""
 
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--target",
-            str(self._packages_dir),
-            "--upgrade",
-            target_spec,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, stderr = await proc.communicate()
-        if proc.returncode != 0:
-            raise RuntimeError(f"Failed to install {driver_id}: {stderr.decode('utf-8', errors='replace')}")
+        if python_exe:
+            if desc.download_url:
+                self._downloads_dir.mkdir(parents=True, exist_ok=True)
+                filename = desc.download_url.split("/")[-1].split("?")[0] or f"{driver_id}.whl"
+                dest = self._downloads_dir / filename
+                async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+                    resp = await client.get(desc.download_url)
+                    resp.raise_for_status()
+                    data = resp.content
+                if desc.sha256:
+                    digest = hashlib.sha256(data).hexdigest()
+                    if digest.lower() != desc.sha256.lower():
+                        raise ValueError(
+                            f"SHA-256 mismatch for {driver_id}: expected {desc.sha256}, got {digest}"
+                        )
+                dest.write_bytes(data)
+                target_spec = str(dest)
+
+            proc = await asyncio.create_subprocess_exec(
+                python_exe,
+                "-m",
+                "pip",
+                "install",
+                "--target",
+                str(self._packages_dir),
+                "--upgrade",
+                target_spec,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, stderr = await proc.communicate()
+            if proc.returncode != 0:
+                if getattr(sys, "frozen", False):
+                    await self._install_wheel_direct(desc.package_name, desc.download_url, desc.sha256)
+                else:
+                    raise RuntimeError(f"Failed to install {driver_id}: {stderr.decode('utf-8', errors='replace')}")
+        else:
+            await self._install_wheel_direct(desc.package_name, desc.download_url, desc.sha256)
 
         importlib.invalidate_caches()
         statuses = self.list_statuses()

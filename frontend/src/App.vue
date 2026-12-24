@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { Activity, ArrowDown, ArrowUp, BookOpen, Check, ClipboardCopy, Copy, Download, Expand, Loader2, MessageSquareCode, Minus, RefreshCw, RotateCcw, Search, Sparkles, Square, Wrench, WrapText, X } from "lucide-vue-next";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { Activity, BookOpen, ClipboardCopy, Copy, Loader2, Minus, Square, Wrench, X } from "lucide-vue-next";
 import {
   api,
   type BackgroundJob,
@@ -15,34 +15,29 @@ import {
   type UpdateCheckResult,
 } from "./lib/api";
 import AppIcon from "./components/ui/AppIcon.vue";
-import AppSelect, { type SelectOption } from "./components/ui/AppSelect.vue";
+import type { SelectOption } from "./components/ui/AppSelect.vue";
 import QuickSearchModal, { type QuickSearchMode } from "./components/ui/QuickSearchModal.vue";
-import DockPanelHost from "./components/layout/DockPanelHost.vue";
-import PanelHeaderActions from "./components/layout/PanelHeaderActions.vue";
+import DockPanelContent from "./components/layout/DockPanelContent.vue";
 import ConnectionDialog from "./features/connections/ConnectionDialog.vue";
 import DriverManagerDialog from "./features/connections/DriverManagerDialog.vue";
-import ActiveConnectionsPanel from "./features/connections/ActiveConnectionsPanel.vue";
 import FloatingProgressPanel from "./features/connections/FloatingProgressPanel.vue";
 import ProdConfirmDialog from "./features/connections/ProdConfirmDialog.vue";
-import ToolsPopupPanel from "./features/tools/ToolsPopupPanel.vue";
-import DatabaseExplorerSidebar from "./features/explorer/DatabaseExplorerSidebar.vue";
-import ExcelImportDialog from "./features/explorer/ExcelImportDialog.vue";
-import TableTransferDialog, { type TransferSourceSpec } from "./features/explorer/TableTransferDialog.vue";
+import type { TransferSourceSpec } from "./features/explorer/TableTransferDialog.vue";
 import TablePreviewTab from "./features/explorer/TablePreviewTab.vue";
 import TableDetailsTab from "./features/explorer/TableDetailsTab.vue";
-import SqlFilesSidebar from "./features/files/SqlFilesSidebar.vue";
-import QueriesSidebar from "./features/query/QueriesSidebar.vue";
-import SqlCodeEditor from "./features/editor/SqlCodeEditor.vue";
-import NotebooksSidebar from "./features/notebook/NotebooksSidebar.vue";
+import QueryTabView from "./features/query/QueryTabView.vue";
 import NotebookPageView from "./features/notebook/NotebookPageView.vue";
-import SnapshotsSidebar from "./features/notebook/SnapshotsSidebar.vue";
-import SnapshotAnalyticsTab from "./features/notebook/SnapshotAnalyticsTab.vue";
-import AppearanceDialog from "./features/settings/AppearanceDialog.vue";
-import UpdateDialog from "./features/settings/UpdateDialog.vue";
 import { useTheme } from "./composables/useTheme";
 import { useWorkspaceLayout, type PanelId } from "./composables/useWorkspaceLayout";
 import { useSchemaCache } from "./features/editor/useSchemaCache";
 import { classifySqlRiskClient } from "./features/editor/sqlStatements";
+
+const ToolsPopupPanel = defineAsyncComponent(() => import("./features/tools/ToolsPopupPanel.vue"));
+const ExcelImportDialog = defineAsyncComponent(() => import("./features/explorer/ExcelImportDialog.vue"));
+const TableTransferDialog = defineAsyncComponent(() => import("./features/explorer/TableTransferDialog.vue"));
+const SnapshotAnalyticsTab = defineAsyncComponent(() => import("./features/notebook/SnapshotAnalyticsTab.vue"));
+const AppearanceDialog = defineAsyncComponent(() => import("./features/settings/AppearanceDialog.vue"));
+const UpdateDialog = defineAsyncComponent(() => import("./features/settings/UpdateDialog.vue"));
 
 const {
   panels,
@@ -85,78 +80,14 @@ const connections = ref<ConnectionConfig[]>([]);
 const savedQueries = ref<SavedQuery[]>([]);
 const activeConnectionId = ref<string>(localStorage.getItem("dbnote.activeConnectionId.v1") || "");
 
-const explorerRef = ref<InstanceType<typeof DatabaseExplorerSidebar> | null>(null);
-const notebooksRef = ref<InstanceType<typeof NotebooksSidebar> | null>(null);
-const sqlFilesRef = ref<InstanceType<typeof SqlFilesSidebar> | null>(null);
-const activeConnectionsRef = ref<InstanceType<typeof ActiveConnectionsPanel> | null>(null);
-const snapshotsRef = ref<InstanceType<typeof SnapshotsSidebar> | null>(null);
-const queryEditorRef = ref<InstanceType<typeof SqlCodeEditor> | null>(null);
-const resultFilter = ref("");
-const resultSortCol = ref<number | null>(null);
-const resultSortDir = ref<"asc" | "desc">("asc");
-const { getCached: getCachedSchema, ensureSchema: ensureCachedSchema } = useSchemaCache();
+const explorerRef = ref<{ hydrateExpanded?: (conns: string[], dbs: string[]) => Promise<void> | void } | null>(null);
+const sqlFilesRef = ref<{ refresh?: () => Promise<void> | void } | null>(null);
+const { ensureSchema: ensureCachedSchema } = useSchemaCache();
 
-const filteredResultRows = computed(() => {
-  const res = activeTab.value?.result;
-  if (!res) return [];
-  const q = resultFilter.value.trim().toLowerCase();
-  let rows = q
-    ? res.rows.filter((r) => r.some((c) => c !== null && c !== undefined && String(c).toLowerCase().includes(q)))
-    : res.rows;
-  if (resultSortCol.value !== null) {
-    const idx = resultSortCol.value;
-    rows = [...rows].sort((a, b) => {
-      const av = a[idx];
-      const bv = b[idx];
-      const an = Number(av);
-      const bn = Number(bv);
-      const cmp =
-        av !== null && bv !== null && av !== "" && bv !== "" && Number.isFinite(an) && Number.isFinite(bn)
-          ? an - bn
-          : String(av ?? "").localeCompare(String(bv ?? ""));
-      return resultSortDir.value === "asc" ? cmp : -cmp;
-    });
-  }
-  return rows;
-});
-
-function toggleResultSort(colIdx: number) {
-  if (resultSortCol.value === colIdx) {
-    resultSortDir.value = resultSortDir.value === "asc" ? "desc" : "asc";
-  } else {
-    resultSortCol.value = colIdx;
-    resultSortDir.value = "asc";
-  }
-}
-
-function exportQueryResult(format: "csv" | "json") {
-  const res = activeTab.value?.result;
-  if (!res) return;
-  const rows = filteredResultRows.value;
-  let content = "";
-  let mime = "text/plain;charset=utf-8";
-  if (format === "csv") {
-    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    content = [res.columns.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
-    mime = "text/csv;charset=utf-8";
-  } else {
-    const records = rows.map((r) => {
-      const obj: Record<string, unknown> = {};
-      res.columns.forEach((c, i) => {
-        obj[c] = r[i] ?? null;
-      });
-      return obj;
-    });
-    content = JSON.stringify(records, null, 2);
-    mime = "application/json;charset=utf-8";
-  }
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `query-result.${format}`;
-  a.click();
-  URL.revokeObjectURL(url);
+function registerSidebarRef(kind: "explorer" | "notebooks" | "sql-files" | "active-connections" | "snapshots", el: unknown) {
+  if (!el) return;
+  if (kind === "explorer") explorerRef.value = el as { hydrateExpanded?: (conns: string[], dbs: string[]) => Promise<void> | void };
+  if (kind === "sql-files") sqlFilesRef.value = el as { refresh?: () => Promise<void> | void };
 }
 const txStatusByConn = reactive<Record<string, TransactionStatus>>({});
 
@@ -178,35 +109,25 @@ function loadPersistedTabs(): OpenTab[] {
 const tabs = ref<OpenTab[]>(loadPersistedTabs());
 const activeTabId = ref<string | null>(localStorage.getItem(ACTIVE_TAB_KEY) || (tabs.value[0]?.id ?? null));
 
-watch(
-  tabs,
-  (list) => {
-    try {
-      const serializable = list.map((t) => ({
-        id: t.id,
-        kind: t.kind,
-        title: t.title,
-        connectionId: t.connectionId,
-        database: t.database,
-        tableName: t.tableName,
-        savedQueryId: t.savedQueryId,
-        notebookPageId: t.notebookPageId,
-        snapshotId: t.snapshotId,
-        snapshotSubTab: t.snapshotSubTab,
-        tableDetailSubTab: t.tableDetailSubTab,
-        diaryMode: t.diaryMode,
-        sql: t.sql,
-        filePath: t.filePath,
-      }));
-      localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(serializable));
-    } catch {
-      // ignore storage quota errors
-    }
-  },
-  { deep: true },
-);
+const serializedTabsJson = computed(() => JSON.stringify(serializeTabsForWorkspace()));
 
+watch(serializedTabsJson, (json) => {
+  try {
+    localStorage.setItem(OPEN_TABS_KEY, json);
+  } catch {
+    // ignore storage quota errors
+  }
+});
+
+const tabStripRef = ref<HTMLElement | null>(null);
 const tabElRefs = new Map<string, HTMLElement>();
+
+function handleTabStripWheel(ev: WheelEvent) {
+  const el = tabStripRef.value;
+  if (!el) return;
+  const delta = Math.abs(ev.deltaY) >= Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
+  el.scrollLeft += delta;
+}
 
 function setTabElRef(id: string, el: unknown) {
   if (el instanceof HTMLElement) {
@@ -404,14 +325,6 @@ const connectionOptions = computed<SelectOption<string>[]>(() => [
   { value: "", label: "Select server..." },
   ...connections.value.map((c) => ({ value: c.id, label: c.name, hint: c.driver })),
 ]);
-
-const activeDatabaseOptions = computed<SelectOption<string>[]>(() => {
-  const cid = activeTab.value?.connectionId || activeConnectionId.value;
-  if (!cid) return [{ value: "", label: "No database" }];
-  const cached = getCachedSchema(cid);
-  const dbs = cached?.databases ?? [];
-  return [{ value: "", label: "Select database..." }, ...dbs.map((d) => ({ value: d, label: d }))];
-});
 
 function onSelectQueryServer(cid: string) {
   if (!activeTab.value) return;
@@ -729,7 +642,7 @@ async function saveCurrentSqlFile() {
   const targetPath = tab.filePath || `${tab.title.replace(/\s+/g, "_")}.sql`;
   await api.saveSqlFile(targetPath, tab.sql ?? "");
   tab.filePath = targetPath;
-  await sqlFilesRef.value?.refresh();
+  await sqlFilesRef.value?.refresh?.();
 }
 
 const railPanels: Array<{
@@ -829,7 +742,7 @@ function flushWorkspaceSave() {
 }
 
 watch(
-  [tabs, activeTabId, activeConnectionId, panels, zoneSizes, themeMode, grayScale, accentColor, iconTheme, radiusPreset, khmerFont, generalFont, consoleFont],
+  [serializedTabsJson, activeTabId, activeConnectionId, panels, zoneSizes, themeMode, grayScale, accentColor, iconTheme, radiusPreset, khmerFont, generalFont, consoleFont],
   () => {
     scheduleWorkspaceSave();
   },
@@ -863,7 +776,7 @@ onMounted(async () => {
     explorerExpandedDbs.value = ws.explorerExpandedDbs ?? [];
     await nextTick();
     if (explorerExpandedConns.value.length > 0 || explorerExpandedDbs.value.length > 0) {
-      void explorerRef.value?.hydrateExpanded(explorerExpandedConns.value, explorerExpandedDbs.value);
+      void explorerRef.value?.hydrateExpanded?.(explorerExpandedConns.value, explorerExpandedDbs.value);
     }
   } catch {
     // fallback to localStorage defaults
@@ -993,174 +906,84 @@ onBeforeUnmount(() => {
       <div class="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         <div class="flex-1 flex min-w-0 min-h-0 overflow-hidden">
           <!-- Zone: LEFT -->
-          <DockPanelHost
+          <DockPanelContent
             zone="left"
             :panels="panelsInZone('left')"
             :size="zoneSizes.left"
             :dragging-panel-id="draggingPanelId"
+            :groups="groups"
+            :connections="connections"
+            :saved-queries="savedQueries"
+            :active-connection-id="activeConnectionId"
+            :copied-table="copiedTable"
+            :active-explorer-table="activeExplorerTable"
+            :active-query-id="activeTab?.savedQueryId ?? null"
+            :active-page-id="activeTab?.notebookPageId ?? null"
             @start-drag="startDrag"
             @end-drag="endDrag"
             @drop-zone="movePanelToZone(draggingPanelId!, $event)"
             @close-panel="togglePanel"
             @resize="setZoneSize('left', $event)"
-          >
-            <template #actions="{ panelId }">
-              <PanelHeaderActions
-                :panel-id="panelId"
-                @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport()"
-                @new-group="explorerRef?.toggleNewGroup()"
-                @new-connection="editingConn = null; connDialogOpen = true"
-                @new-query="createNewQuery"
-                @new-notebook="notebooksRef?.toggleCreateNotebook()"
-                @attach-folder="sqlFilesRef?.attachFolder()"
-                @new-sql-folder="sqlFilesRef?.toggleCreate('folder')"
-                @new-sql-file="sqlFilesRef?.toggleCreate('file')"
-                @refresh-sql-files="sqlFilesRef?.refresh()"
-                @refresh-active-connections="activeConnectionsRef?.refresh()"
-                @refresh-snapshots="snapshotsRef?.refresh()"
-              />
-            </template>
-            <template #default="{ panelId }">
-              <DatabaseExplorerSidebar
-                v-if="panelId === 'explorer'"
-                ref="explorerRef"
-                :groups="groups"
-                :connections="connections"
-                :active-connection-id="activeConnectionId"
-                :copied-table="copiedTable"
-                :active-table="activeExplorerTable"
-              @expanded-change="handleExplorerExpandedChange"
-              @select-connection="activeConnectionId = $event"
-                @new-connection="editingConn = null; connDialogOpen = true"
-                @edit-connection="editingConn = $event; connDialogOpen = true"
-                @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport($event.connectionId, $event.database)"
-                @new-query="createNewQuery($event)"
-                @open-table="openTableTab"
-                @open-table-details="openTableDetailsTab"
-                @copy-table="handleCopyTable"
-                @paste-table="openPasteTable"
-                @refresh="refresh"
-              />
-              <QueriesSidebar
-                v-else-if="panelId === 'queries'"
-                :queries="savedQueries"
-                :connections="connections"
-                :active-query-id="activeTab?.savedQueryId ?? null"
-                @open-query="openSavedQueryTab"
-                @new-query="createNewQuery"
-                @delete-query="deleteSavedQuery"
-              />
-              <NotebooksSidebar
-                v-else-if="panelId === 'notebooks'"
-                ref="notebooksRef"
-                :connections="connections"
-                :active-page-id="activeTab?.notebookPageId ?? null"
-                @open-page="openNotebookPageTab"
-                @page-deleted="closeNotebookPageTab"
-              />
-              <SqlFilesSidebar
-                v-else-if="panelId === 'sql-files'"
-                ref="sqlFilesRef"
-                @open-file="openSqlFileTab"
-              />
-              <ActiveConnectionsPanel
-                v-else-if="panelId === 'active-connections'"
-                ref="activeConnectionsRef"
-              />
-              <SnapshotsSidebar
-                v-else-if="panelId === 'snapshots'"
-                ref="snapshotsRef"
-                @open-snapshot="openSnapshotTab($event)"
-              />
-            </template>
-          </DockPanelHost>
+            @register-ref="registerSidebarRef"
+            @open-drivers="driversDialogOpen = true"
+            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
+            @new-connection="editingConn = null; connDialogOpen = true"
+            @edit-connection="editingConn = $event; connDialogOpen = true"
+            @select-connection="activeConnectionId = $event"
+            @expanded-change="handleExplorerExpandedChange"
+            @new-query="createNewQuery($event)"
+            @open-table="openTableTab"
+            @open-table-details="openTableDetailsTab"
+            @copy-table="handleCopyTable"
+            @paste-table="openPasteTable"
+            @refresh="refresh"
+            @open-query="openSavedQueryTab"
+            @delete-query="deleteSavedQuery"
+            @open-page="openNotebookPageTab"
+            @page-deleted="closeNotebookPageTab"
+            @open-file="openSqlFileTab"
+            @open-snapshot="openSnapshotTab($event)"
+          />
 
           <!-- Zone: INNER-LEFT -->
-          <DockPanelHost
+          <DockPanelContent
             zone="inner-left"
             :panels="panelsInZone('inner-left')"
             :size="zoneSizes['inner-left']"
             :dragging-panel-id="draggingPanelId"
+            :groups="groups"
+            :connections="connections"
+            :saved-queries="savedQueries"
+            :active-connection-id="activeConnectionId"
+            :copied-table="copiedTable"
+            :active-explorer-table="activeExplorerTable"
+            :active-query-id="activeTab?.savedQueryId ?? null"
+            :active-page-id="activeTab?.notebookPageId ?? null"
             @start-drag="startDrag"
             @end-drag="endDrag"
             @drop-zone="movePanelToZone(draggingPanelId!, $event)"
             @close-panel="togglePanel"
             @resize="setZoneSize('inner-left', $event)"
-          >
-            <template #actions="{ panelId }">
-              <PanelHeaderActions
-                :panel-id="panelId"
-                @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport()"
-                @new-group="explorerRef?.toggleNewGroup()"
-                @new-connection="editingConn = null; connDialogOpen = true"
-                @new-query="createNewQuery"
-                @new-notebook="notebooksRef?.toggleCreateNotebook()"
-                @attach-folder="sqlFilesRef?.attachFolder()"
-                @new-sql-folder="sqlFilesRef?.toggleCreate('folder')"
-                @new-sql-file="sqlFilesRef?.toggleCreate('file')"
-                @refresh-sql-files="sqlFilesRef?.refresh()"
-                @refresh-active-connections="activeConnectionsRef?.refresh()"
-                @refresh-snapshots="snapshotsRef?.refresh()"
-              />
-            </template>
-            <template #default="{ panelId }">
-              <DatabaseExplorerSidebar
-                v-if="panelId === 'explorer'"
-                ref="explorerRef"
-                :groups="groups"
-                :connections="connections"
-                :active-connection-id="activeConnectionId"
-                :copied-table="copiedTable"
-                :active-table="activeExplorerTable"
-              @expanded-change="handleExplorerExpandedChange"
-              @select-connection="activeConnectionId = $event"
-                @new-connection="editingConn = null; connDialogOpen = true"
-                @edit-connection="editingConn = $event; connDialogOpen = true"
-                @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport($event.connectionId, $event.database)"
-                @new-query="createNewQuery($event)"
-                @open-table="openTableTab"
-                @open-table-details="openTableDetailsTab"
-                @copy-table="handleCopyTable"
-                @paste-table="openPasteTable"
-                @refresh="refresh"
-              />
-              <QueriesSidebar
-                v-else-if="panelId === 'queries'"
-                :queries="savedQueries"
-                :connections="connections"
-                :active-query-id="activeTab?.savedQueryId ?? null"
-                @open-query="openSavedQueryTab"
-                @new-query="createNewQuery"
-                @delete-query="deleteSavedQuery"
-              />
-              <NotebooksSidebar
-                v-else-if="panelId === 'notebooks'"
-                ref="notebooksRef"
-                :connections="connections"
-                :active-page-id="activeTab?.notebookPageId ?? null"
-                @open-page="openNotebookPageTab"
-                @page-deleted="closeNotebookPageTab"
-              />
-              <SqlFilesSidebar
-                v-else-if="panelId === 'sql-files'"
-                ref="sqlFilesRef"
-                @open-file="openSqlFileTab"
-              />
-              <ActiveConnectionsPanel
-                v-else-if="panelId === 'active-connections'"
-                ref="activeConnectionsRef"
-              />
-              <SnapshotsSidebar
-                v-else-if="panelId === 'snapshots'"
-                ref="snapshotsRef"
-                @open-snapshot="openSnapshotTab($event)"
-              />
-            </template>
-          </DockPanelHost>
+            @register-ref="registerSidebarRef"
+            @open-drivers="driversDialogOpen = true"
+            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
+            @new-connection="editingConn = null; connDialogOpen = true"
+            @edit-connection="editingConn = $event; connDialogOpen = true"
+            @select-connection="activeConnectionId = $event"
+            @expanded-change="handleExplorerExpandedChange"
+            @new-query="createNewQuery($event)"
+            @open-table="openTableTab"
+            @open-table-details="openTableDetailsTab"
+            @copy-table="handleCopyTable"
+            @paste-table="openPasteTable"
+            @refresh="refresh"
+            @open-query="openSavedQueryTab"
+            @delete-query="deleteSavedQuery"
+            @open-page="openNotebookPageTab"
+            @page-deleted="closeNotebookPageTab"
+            @open-file="openSqlFileTab"
+            @open-snapshot="openSnapshotTab($event)"
+          />
 
           <!-- CENTER CONTENT AREA (Tabs + Active View + Inner-Bottom) -->
           <div class="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden dbn-canvas">
@@ -1169,18 +992,20 @@ onBeforeUnmount(() => {
             <!-- Tab Bar INSIDE Center Content Area -->
             <div
               v-if="tabs.length > 0"
-              class="h-9 border-b dbn-border dbn-panel px-2 flex items-center gap-1 overflow-x-auto overflow-y-hidden flex-shrink-0"
+              ref="tabStripRef"
+              class="h-9 border-b dbn-border dbn-panel px-1.5 flex items-center gap-1 overflow-x-auto overflow-y-hidden flex-shrink-0 dbn-no-scrollbar"
+              @wheel.prevent="handleTabStripWheel"
             >
               <div
                 v-for="tab in tabs"
                 :key="tab.id"
                 :ref="(el) => setTabElRef(tab.id, el)"
                 role="button"
-                class="flex items-center gap-1.5 px-2.5 py-1 rounded text-xs flex-shrink-0 border transition-colors"
+                class="h-7 flex items-center gap-1.5 px-2.5 rounded text-xs flex-shrink-0 border whitespace-nowrap select-none transition-colors"
                 :class="
                   activeTab?.id === tab.id
                     ? 'dbn-elevated dbn-accent-active font-medium'
-                    : 'border-transparent dbn-muted hover:opacity-90'
+                    : 'border-transparent dbn-muted hover:opacity-95 hover:bg-black/5 dark:hover:bg-white/5'
                 "
                 @click="activeTabId = tab.id"
               >
@@ -1254,589 +1079,193 @@ onBeforeUnmount(() => {
                 class="flex-1 min-h-0"
               />
 
-              <div v-else class="flex-1 min-h-0 flex flex-col">
-                <!-- Unified Query Toolbar -->
-                <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b dbn-border dbn-panel text-xs flex-shrink-0">
-                  <div class="flex items-center gap-2 flex-wrap">
-                    <input
-                      v-if="activeTab.savedQueryId"
-                      v-model="activeTab.title"
-                      class="rounded-md border dbn-input px-2 py-1 text-xs font-medium w-36 focus:outline-none"
-                      placeholder="Query title..."
-                      @blur="persistActiveSavedQuery(activeTab)"
-                    />
-                    <div class="flex items-center gap-1.5">
-                      <AppIcon name="server" size-class="w-3.5 h-3.5 text-sky-400" />
-                      <div class="w-40">
-                        <AppSelect
-                          :model-value="activeTab.connectionId"
-                          :options="connectionOptions"
-                          placeholder="Select server..."
-                          @update:model-value="onSelectQueryServer(String($event))"
-                        />
-                      </div>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                      <AppIcon name="database" size-class="w-3.5 h-3.5 text-violet-400" />
-                      <div class="w-40">
-                        <AppSelect
-                          :model-value="activeTab.database ?? ''"
-                          :options="activeDatabaseOptions"
-                          placeholder="Select database..."
-                          @update:model-value="activeTab.database = String($event) || undefined"
-                        />
-                      </div>
-                    </div>
-                    <button
-                      v-if="(activeTab.connectionId || activeConnectionId) && activeConnection?.driver !== 'redis'"
-                      type="button"
-                      class="inline-flex items-center gap-1 px-2 py-1 rounded border dbn-border dbn-elevated text-[11px] dbn-muted hover:opacity-100"
-                      title="Refresh cached databases, tables &amp; columns"
-                      @click="queryEditorRef?.refreshSchema()"
-                    >
-                      <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': queryEditorRef?.refreshingSchema }" />
-                      <span>{{ (queryEditorRef?.cachedTableCount ?? 0) > 0 ? `${queryEditorRef?.cachedTableCount} tables` : "Schema" }}</span>
-                    </button>
-                    <span
-                      v-if="activeConnection?.environment === 'prod'"
-                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[10px] uppercase tracking-wider"
-                      title="Connected to PRODUCTION server — write/destructive queries require confirmation"
-                    >
-                      <AppIcon name="shield" size-class="w-3 h-3 text-rose-400" /> PRODUCTION
-                    </span>
-                  </div>
-
-                  <div class="flex items-center gap-1 flex-wrap">
-                    <button
-                      type="button"
-                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-                      title="Find &amp; Replace (Ctrl+F)"
-                      @click="queryEditorRef?.openFind()"
-                    >
-                      <Search class="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-                      title="Toggle Comment (Ctrl+/)"
-                      @click="queryEditorRef?.toggleComment()"
-                    >
-                      <MessageSquareCode class="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-                      title="Duplicate Line (Ctrl+D)"
-                      @click="queryEditorRef?.duplicateLine()"
-                    >
-                      <Copy class="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-                      title="Expand Smart Selection (Alt+Up)"
-                      @click="queryEditorRef?.expandSelection()"
-                    >
-                      <Expand class="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-                      title="Select Statement (Ctrl+Shift+L)"
-                      @click="queryEditorRef?.selectStatement()"
-                    >
-                      <WrapText class="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-                      title="Format SQL (Shift+Alt+F)"
-                      @click="queryEditorRef?.format()"
-                    >
-                      <Sparkles class="w-3.5 h-3.5" />
-                    </button>
-
-                    <div class="w-px h-4 bg-white/10 mx-1" />
-
-                    <button
-                      type="button"
-                      class="px-2 py-1 rounded-md border dbn-border text-[11px]"
-                      :class="activeTx?.inTransaction ? 'border-amber-500/60 text-amber-400 bg-amber-950/30' : ''"
-                      @click="toggleManualTx"
-                    >
-                      Tx: {{ activeTx?.inTransaction ? `Manual (${activeTx.pendingStatements})` : "Auto" }}
-                    </button>
-                    <template v-if="activeTx?.inTransaction">
-                      <button
-                        type="button"
-                        class="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1"
-                        @click="commitManualTx"
-                      >
-                        <Check class="w-3 h-3" /> Commit
-                      </button>
-                      <button
-                        type="button"
-                        class="px-2 py-1 rounded-md border dbn-border inline-flex items-center gap-1"
-                        @click="rollbackManualTx"
-                      >
-                        <RotateCcw class="w-3 h-3" /> Rollback
-                      </button>
-                    </template>
-                    <button
-                      type="button"
-                      class="px-2.5 py-1 rounded-md border dbn-border inline-flex items-center gap-1"
-                      title="Save"
-                      @click="saveCurrentSqlFile"
-                    >
-                      <AppIcon name="save" size-class="w-3.5 h-3.5" /> Save
-                    </button>
-                    <button
-                      v-if="activeTab.running"
-                      type="button"
-                      class="px-3 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-medium inline-flex items-center gap-1"
-                      @click="cancelQueryTab()"
-                    >
-                      <Square class="w-3 h-3 fill-current" /> Cancel
-                    </button>
-                    <button
-                      v-else
-                      type="button"
-                      class="px-3 py-1 rounded-md dbn-accent-btn font-medium inline-flex items-center gap-1"
-                      @click="runQueryTab()"
-                    >
-                      <AppIcon name="play" size-class="w-3.5 h-3.5" /> Run
-                    </button>
-                  </div>
-                </div>
-
-                <div class="flex-1 overflow-auto flex flex-col">
-                  <SqlCodeEditor
-                    ref="queryEditorRef"
-                    :key="activeTab.id"
-                    :model-value="activeTab.sql ?? ''"
-                    :connection-id="activeTab.connectionId || activeConnectionId"
-                    :database="activeTab.database"
-                    :driver="activeConnection?.driver ?? 'sqlite'"
-                    :show-toolbar="false"
-                    flush
-                    min-height="200px"
-                    @update:model-value="activeTab.sql = $event"
-                    @run="runQueryTab($event)"
-                    @blur="persistActiveSavedQuery(activeTab)"
-                  />
-
-                  <div v-if="activeTab.error || activeTab.result" class="p-3 space-y-3">
-                    <div v-if="activeTab.error" class="rounded-md border dbn-alert-error px-3 py-2 text-xs">
-                      {{ activeTab.error }}
-                    </div>
-
-                  <div v-if="activeTab.result" class="border dbn-border rounded-md overflow-hidden dbn-panel flex flex-col">
-                    <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b dbn-border dbn-elevated text-[11px]">
-                      <div class="flex items-center gap-2">
-                        <span class="dbn-muted">
-                          {{ filteredResultRows.length.toLocaleString() }} / {{ activeTab.result.rowCount.toLocaleString() }} rows · {{ activeTab.result.executionTimeMs }} ms
-                        </span>
-                        <div v-if="activeTab.result.columns.length > 0" class="relative w-48">
-                          <Search class="w-3 h-3 dbn-muted absolute left-2 top-1.5" />
-                          <input
-                            v-model="resultFilter"
-                            class="w-full rounded border dbn-input pl-6 pr-2 py-0.5 text-[11px]"
-                            placeholder="Filter result rows..."
-                          />
-                        </div>
-                      </div>
-                      <div v-if="activeTab.result.columns.length > 0" class="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          class="px-2 py-0.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1 hover:opacity-90"
-                          @click="exportQueryResult('csv')"
-                        >
-                          <Download class="w-3 h-3" /> CSV
-                        </button>
-                        <button
-                          type="button"
-                          class="px-2 py-0.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1 hover:opacity-90"
-                          @click="exportQueryResult('json')"
-                        >
-                          <Download class="w-3 h-3" /> JSON
-                        </button>
-                        <button
-                          type="button"
-                          class="px-2 py-0.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1 hover:opacity-90"
-                          @click="
-                            openExportRowsToTable({
-                              columns: activeTab.result.columns,
-                              rows: filteredResultRows,
-                              connectionId: activeTab.connectionId || activeConnectionId,
-                              database: activeTab.database,
-                            })
-                          "
-                        >
-                          <AppIcon name="database" size-class="w-3 h-3 text-sky-400" /> Export to Table
-                        </button>
-                      </div>
-                    </div>
-                    <div class="overflow-auto">
-                    <table v-if="activeTab.result.columns.length > 0" class="w-full text-xs border-collapse">
-                      <thead class="sticky top-0 dbn-elevated border-b dbn-border">
-                        <tr>
-                          <th
-                            v-for="(col, cIdx) in activeTab.result.columns"
-                            :key="col"
-                            class="px-3 py-1.5 text-left font-medium border-r dbn-border cursor-pointer hover:opacity-80"
-                            @click="toggleResultSort(cIdx)"
-                          >
-                            <span class="inline-flex items-center gap-1">
-                              <span>{{ col }}</span>
-                              <ArrowUp v-if="resultSortCol === cIdx && resultSortDir === 'asc'" class="w-3 h-3" />
-                              <ArrowDown v-else-if="resultSortCol === cIdx && resultSortDir === 'desc'" class="w-3 h-3" />
-                            </span>
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="(row, idx) in filteredResultRows" :key="idx" class="border-b dbn-border">
-                          <td v-for="(cell, cIdx) in row" :key="cIdx" class="px-3 py-1 font-mono border-r dbn-border">
-                            {{ cell === null || cell === undefined ? "NULL" : cell }}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                    <div v-else class="p-3 text-xs dbn-muted">
-                      {{ activeTab.result.message || "Query executed successfully." }}
-                    </div>
-                    </div>
-                  </div>
-                  </div>
-                </div>
-              </div>
+              <QueryTabView
+                v-else
+                :tab="activeTab"
+                :active-connection-id="activeConnectionId"
+                :active-connection="activeConnection"
+                :connection-options="connectionOptions"
+                :active-tx="activeTx"
+                @run="runQueryTab($event)"
+                @cancel="cancelQueryTab()"
+                @save="saveCurrentSqlFile()"
+                @persist-title="persistActiveSavedQuery(activeTab)"
+                @update-title="activeTab.title = $event"
+                @select-server="onSelectQueryServer($event)"
+                @update-database="activeTab.database = $event"
+                @update-sql="activeTab.sql = $event"
+                @toggle-tx="toggleManualTx"
+                @commit-tx="commitManualTx"
+                @rollback-tx="rollbackManualTx"
+                @export-to-table="openExportRowsToTable($event)"
+              />
             </main>
               </div>
             </div>
 
             <!-- Zone: INNER-BOTTOM -->
-            <DockPanelHost
+            <DockPanelContent
               zone="inner-bottom"
               orientation="horizontal"
               :panels="panelsInZone('inner-bottom')"
               :size="zoneSizes['inner-bottom']"
               :dragging-panel-id="draggingPanelId"
+              :groups="groups"
+              :connections="connections"
+              :saved-queries="savedQueries"
+              :active-connection-id="activeConnectionId"
+              :copied-table="copiedTable"
+              :active-explorer-table="activeExplorerTable"
+              :active-query-id="activeTab?.savedQueryId ?? null"
+              :active-page-id="activeTab?.notebookPageId ?? null"
               @start-drag="startDrag"
               @end-drag="endDrag"
               @drop-zone="movePanelToZone(draggingPanelId!, $event)"
               @close-panel="togglePanel"
               @resize="setZoneSize('inner-bottom', $event)"
-            >
-              <template #actions="{ panelId }">
-                <PanelHeaderActions
-                  :panel-id="panelId"
-                  @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport()"
-                  @new-group="explorerRef?.toggleNewGroup()"
-                  @new-connection="editingConn = null; connDialogOpen = true"
-                  @new-query="createNewQuery"
-                  @new-notebook="notebooksRef?.toggleCreateNotebook()"
-                  @attach-folder="sqlFilesRef?.attachFolder()"
-                  @new-sql-folder="sqlFilesRef?.toggleCreate('folder')"
-                  @new-sql-file="sqlFilesRef?.toggleCreate('file')"
-                  @refresh-sql-files="sqlFilesRef?.refresh()"
-                @refresh-active-connections="activeConnectionsRef?.refresh()"
-                @refresh-snapshots="snapshotsRef?.refresh()"
-                />
-              </template>
-              <template #default="{ panelId }">
-                <DatabaseExplorerSidebar
-                  v-if="panelId === 'explorer'"
-                  ref="explorerRef"
-                  :groups="groups"
-                  :connections="connections"
-                  :active-connection-id="activeConnectionId"
-                  :active-table="activeExplorerTable"
-              @expanded-change="handleExplorerExpandedChange"
+              @register-ref="registerSidebarRef"
+              @open-drivers="driversDialogOpen = true"
+              @import-excel="openExcelImport($event?.connectionId, $event?.database)"
+              @new-connection="editingConn = null; connDialogOpen = true"
+              @edit-connection="editingConn = $event; connDialogOpen = true"
               @select-connection="activeConnectionId = $event"
-                  @new-connection="editingConn = null; connDialogOpen = true"
-                  @edit-connection="editingConn = $event; connDialogOpen = true"
-                  @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport()"
-                  @open-table="openTableTab"
-                  @open-table-details="openTableDetailsTab"
-                  @new-query="createNewQuery($event)"
-                  :copied-table="copiedTable"
-                  @copy-table="handleCopyTable"
-                  @paste-table="openPasteTable"
-                  @refresh="refresh"
-                />
-                <QueriesSidebar
-                  v-else-if="panelId === 'queries'"
-                  :queries="savedQueries"
-                  :connections="connections"
-                  :active-query-id="activeTab?.savedQueryId ?? null"
-                  @open-query="openSavedQueryTab"
-                  @new-query="createNewQuery"
-                  @delete-query="deleteSavedQuery"
-                />
-                <NotebooksSidebar
-                  v-else-if="panelId === 'notebooks'"
-                  :connections="connections"
-                  :active-page-id="activeTab?.notebookPageId ?? null"
-                  @open-page="openNotebookPageTab"
-                  @page-deleted="closeNotebookPageTab"
-                />
-                <SqlFilesSidebar
-                  v-else-if="panelId === 'sql-files'"
-                  ref="sqlFilesRef"
-                  @open-file="openSqlFileTab"
-                />
-              </template>
-            </DockPanelHost>
+              @expanded-change="handleExplorerExpandedChange"
+              @new-query="createNewQuery($event)"
+              @open-table="openTableTab"
+              @open-table-details="openTableDetailsTab"
+              @copy-table="handleCopyTable"
+              @paste-table="openPasteTable"
+              @refresh="refresh"
+              @open-query="openSavedQueryTab"
+              @delete-query="deleteSavedQuery"
+              @open-page="openNotebookPageTab"
+              @page-deleted="closeNotebookPageTab"
+              @open-file="openSqlFileTab"
+              @open-snapshot="openSnapshotTab($event)"
+            />
           </div>
 
           <!-- Zone: INNER-RIGHT -->
-          <DockPanelHost
+          <DockPanelContent
             zone="inner-right"
             :panels="panelsInZone('inner-right')"
             :size="zoneSizes['inner-right']"
             :dragging-panel-id="draggingPanelId"
+            :groups="groups"
+            :connections="connections"
+            :saved-queries="savedQueries"
+            :active-connection-id="activeConnectionId"
+            :copied-table="copiedTable"
+            :active-explorer-table="activeExplorerTable"
+            :active-query-id="activeTab?.savedQueryId ?? null"
+            :active-page-id="activeTab?.notebookPageId ?? null"
             @start-drag="startDrag"
             @end-drag="endDrag"
             @drop-zone="movePanelToZone(draggingPanelId!, $event)"
             @close-panel="togglePanel"
             @resize="setZoneSize('inner-right', $event)"
-          >
-            <template #actions="{ panelId }">
-              <PanelHeaderActions
-                :panel-id="panelId"
-                @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport()"
-                @new-group="explorerRef?.toggleNewGroup()"
-                @new-connection="editingConn = null; connDialogOpen = true"
-                @new-query="createNewQuery"
-                @new-notebook="notebooksRef?.toggleCreateNotebook()"
-                @attach-folder="sqlFilesRef?.attachFolder()"
-                @new-sql-folder="sqlFilesRef?.toggleCreate('folder')"
-                @new-sql-file="sqlFilesRef?.toggleCreate('file')"
-                @refresh-sql-files="sqlFilesRef?.refresh()"
-                @refresh-active-connections="activeConnectionsRef?.refresh()"
-                @refresh-snapshots="snapshotsRef?.refresh()"
-              />
-            </template>
-            <template #default="{ panelId }">
-              <DatabaseExplorerSidebar
-                v-if="panelId === 'explorer'"
-                ref="explorerRef"
-                :groups="groups"
-                :connections="connections"
-                :active-connection-id="activeConnectionId"
-                :copied-table="copiedTable"
-                :active-table="activeExplorerTable"
-              @expanded-change="handleExplorerExpandedChange"
-              @select-connection="activeConnectionId = $event"
-                @new-connection="editingConn = null; connDialogOpen = true"
-                @edit-connection="editingConn = $event; connDialogOpen = true"
-                @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport($event.connectionId, $event.database)"
-                @new-query="createNewQuery($event)"
-                @open-table="openTableTab"
-                @open-table-details="openTableDetailsTab"
-                @copy-table="handleCopyTable"
-                @paste-table="openPasteTable"
-                @refresh="refresh"
-              />
-              <QueriesSidebar
-                v-else-if="panelId === 'queries'"
-                :queries="savedQueries"
-                :connections="connections"
-                :active-query-id="activeTab?.savedQueryId ?? null"
-                @open-query="openSavedQueryTab"
-                @new-query="createNewQuery"
-                @delete-query="deleteSavedQuery"
-              />
-              <NotebooksSidebar
-                v-else-if="panelId === 'notebooks'"
-                ref="notebooksRef"
-                :connections="connections"
-                :active-page-id="activeTab?.notebookPageId ?? null"
-                @open-page="openNotebookPageTab"
-                @page-deleted="closeNotebookPageTab"
-              />
-              <SqlFilesSidebar
-                v-else-if="panelId === 'sql-files'"
-                ref="sqlFilesRef"
-                @open-file="openSqlFileTab"
-              />
-              <ActiveConnectionsPanel
-                v-else-if="panelId === 'active-connections'"
-                ref="activeConnectionsRef"
-              />
-              <SnapshotsSidebar
-                v-else-if="panelId === 'snapshots'"
-                ref="snapshotsRef"
-                @open-snapshot="openSnapshotTab($event)"
-              />
-            </template>
-          </DockPanelHost>
+            @register-ref="registerSidebarRef"
+            @open-drivers="driversDialogOpen = true"
+            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
+            @new-connection="editingConn = null; connDialogOpen = true"
+            @edit-connection="editingConn = $event; connDialogOpen = true"
+            @select-connection="activeConnectionId = $event"
+            @expanded-change="handleExplorerExpandedChange"
+            @new-query="createNewQuery($event)"
+            @open-table="openTableTab"
+            @open-table-details="openTableDetailsTab"
+            @copy-table="handleCopyTable"
+            @paste-table="openPasteTable"
+            @refresh="refresh"
+            @open-query="openSavedQueryTab"
+            @delete-query="deleteSavedQuery"
+            @open-page="openNotebookPageTab"
+            @page-deleted="closeNotebookPageTab"
+            @open-file="openSqlFileTab"
+            @open-snapshot="openSnapshotTab($event)"
+          />
 
           <!-- Zone: RIGHT -->
-          <DockPanelHost
+          <DockPanelContent
             zone="right"
             :panels="panelsInZone('right')"
             :size="zoneSizes.right"
             :dragging-panel-id="draggingPanelId"
+            :groups="groups"
+            :connections="connections"
+            :saved-queries="savedQueries"
+            :active-connection-id="activeConnectionId"
+            :copied-table="copiedTable"
+            :active-explorer-table="activeExplorerTable"
+            :active-query-id="activeTab?.savedQueryId ?? null"
+            :active-page-id="activeTab?.notebookPageId ?? null"
             @start-drag="startDrag"
             @end-drag="endDrag"
             @drop-zone="movePanelToZone(draggingPanelId!, $event)"
             @close-panel="togglePanel"
             @resize="setZoneSize('right', $event)"
-          >
-            <template #actions="{ panelId }">
-              <PanelHeaderActions
-                :panel-id="panelId"
-                @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport()"
-                @new-group="explorerRef?.toggleNewGroup()"
-                @new-connection="editingConn = null; connDialogOpen = true"
-                @new-query="createNewQuery"
-                @new-notebook="notebooksRef?.toggleCreateNotebook()"
-                @attach-folder="sqlFilesRef?.attachFolder()"
-                @new-sql-folder="sqlFilesRef?.toggleCreate('folder')"
-                @new-sql-file="sqlFilesRef?.toggleCreate('file')"
-                @refresh-sql-files="sqlFilesRef?.refresh()"
-                @refresh-active-connections="activeConnectionsRef?.refresh()"
-                @refresh-snapshots="snapshotsRef?.refresh()"
-              />
-            </template>
-            <template #default="{ panelId }">
-              <DatabaseExplorerSidebar
-                v-if="panelId === 'explorer'"
-                ref="explorerRef"
-                :groups="groups"
-                :connections="connections"
-                :active-connection-id="activeConnectionId"
-                :copied-table="copiedTable"
-                :active-table="activeExplorerTable"
-              @expanded-change="handleExplorerExpandedChange"
-              @select-connection="activeConnectionId = $event"
-                @new-connection="editingConn = null; connDialogOpen = true"
-                @edit-connection="editingConn = $event; connDialogOpen = true"
-                @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport($event.connectionId, $event.database)"
-                @new-query="createNewQuery($event)"
-                @open-table="openTableTab"
-                @open-table-details="openTableDetailsTab"
-                @copy-table="handleCopyTable"
-                @paste-table="openPasteTable"
-                @refresh="refresh"
-              />
-              <QueriesSidebar
-                v-else-if="panelId === 'queries'"
-                :queries="savedQueries"
-                :connections="connections"
-                :active-query-id="activeTab?.savedQueryId ?? null"
-                @open-query="openSavedQueryTab"
-                @new-query="createNewQuery"
-                @delete-query="deleteSavedQuery"
-              />
-              <NotebooksSidebar
-                v-else-if="panelId === 'notebooks'"
-                ref="notebooksRef"
-                :connections="connections"
-                :active-page-id="activeTab?.notebookPageId ?? null"
-                @open-page="openNotebookPageTab"
-                @page-deleted="closeNotebookPageTab"
-              />
-              <SqlFilesSidebar
-                v-else-if="panelId === 'sql-files'"
-                ref="sqlFilesRef"
-                @open-file="openSqlFileTab"
-              />
-              <ActiveConnectionsPanel
-                v-else-if="panelId === 'active-connections'"
-                ref="activeConnectionsRef"
-              />
-              <SnapshotsSidebar
-                v-else-if="panelId === 'snapshots'"
-                ref="snapshotsRef"
-                @open-snapshot="openSnapshotTab($event)"
-              />
-            </template>
-          </DockPanelHost>
+            @register-ref="registerSidebarRef"
+            @open-drivers="driversDialogOpen = true"
+            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
+            @new-connection="editingConn = null; connDialogOpen = true"
+            @edit-connection="editingConn = $event; connDialogOpen = true"
+            @select-connection="activeConnectionId = $event"
+            @expanded-change="handleExplorerExpandedChange"
+            @new-query="createNewQuery($event)"
+            @open-table="openTableTab"
+            @open-table-details="openTableDetailsTab"
+            @copy-table="handleCopyTable"
+            @paste-table="openPasteTable"
+            @refresh="refresh"
+            @open-query="openSavedQueryTab"
+            @delete-query="deleteSavedQuery"
+            @open-page="openNotebookPageTab"
+            @page-deleted="closeNotebookPageTab"
+            @open-file="openSqlFileTab"
+            @open-snapshot="openSnapshotTab($event)"
+          />
         </div>
 
         <!-- Zone: BOTTOM -->
-        <DockPanelHost
+        <DockPanelContent
           zone="bottom"
           orientation="horizontal"
           :panels="panelsInZone('bottom')"
           :size="zoneSizes.bottom"
           :dragging-panel-id="draggingPanelId"
+          :groups="groups"
+          :connections="connections"
+          :saved-queries="savedQueries"
+          :active-connection-id="activeConnectionId"
+          :copied-table="copiedTable"
+          :active-explorer-table="activeExplorerTable"
+          :active-query-id="activeTab?.savedQueryId ?? null"
+          :active-page-id="activeTab?.notebookPageId ?? null"
           @start-drag="startDrag"
           @end-drag="endDrag"
           @drop-zone="movePanelToZone(draggingPanelId!, $event)"
           @close-panel="togglePanel"
           @resize="setZoneSize('bottom', $event)"
-        >
-          <template #actions="{ panelId }">
-            <PanelHeaderActions
-              :panel-id="panelId"
-              @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport()"
-              @new-group="explorerRef?.toggleNewGroup()"
-              @new-connection="editingConn = null; connDialogOpen = true"
-              @new-query="createNewQuery"
-              @new-notebook="notebooksRef?.toggleCreateNotebook()"
-              @attach-folder="sqlFilesRef?.attachFolder()"
-              @new-sql-folder="sqlFilesRef?.toggleCreate('folder')"
-              @new-sql-file="sqlFilesRef?.toggleCreate('file')"
-              @refresh-sql-files="sqlFilesRef?.refresh()"
-                @refresh-active-connections="activeConnectionsRef?.refresh()"
-                @refresh-snapshots="snapshotsRef?.refresh()"
-            />
-          </template>
-          <template #default="{ panelId }">
-            <DatabaseExplorerSidebar
-              v-if="panelId === 'explorer'"
-              ref="explorerRef"
-              :groups="groups"
-              :connections="connections"
-              :active-connection-id="activeConnectionId"
-              :active-table="activeExplorerTable"
-              @expanded-change="handleExplorerExpandedChange"
-              @select-connection="activeConnectionId = $event"
-              @new-connection="editingConn = null; connDialogOpen = true"
-              @edit-connection="editingConn = $event; connDialogOpen = true"
-              @open-drivers="driversDialogOpen = true"
-                @import-excel="openExcelImport()"
-              @open-table="openTableTab"
-              @open-table-details="openTableDetailsTab"
-              @new-query="createNewQuery($event)"
-              :copied-table="copiedTable"
-              @copy-table="handleCopyTable"
-              @paste-table="openPasteTable"
-              @refresh="refresh"
-            />
-            <QueriesSidebar
-              v-else-if="panelId === 'queries'"
-              :queries="savedQueries"
-              :connections="connections"
-              :active-query-id="activeTab?.savedQueryId ?? null"
-              @open-query="openSavedQueryTab"
-              @new-query="createNewQuery"
-              @delete-query="deleteSavedQuery"
-            />
-            <NotebooksSidebar
-              v-else-if="panelId === 'notebooks'"
-              :connections="connections"
-              :active-page-id="activeTab?.notebookPageId ?? null"
-              @open-page="openNotebookPageTab"
-              @page-deleted="closeNotebookPageTab"
-            />
-            <SqlFilesSidebar
-              v-else-if="panelId === 'sql-files'"
-              ref="sqlFilesRef"
-              @open-file="openSqlFileTab"
-            />
-          </template>
-        </DockPanelHost>
+          @register-ref="registerSidebarRef"
+          @open-drivers="driversDialogOpen = true"
+          @import-excel="openExcelImport($event?.connectionId, $event?.database)"
+          @new-connection="editingConn = null; connDialogOpen = true"
+          @edit-connection="editingConn = $event; connDialogOpen = true"
+          @select-connection="activeConnectionId = $event"
+          @expanded-change="handleExplorerExpandedChange"
+          @new-query="createNewQuery($event)"
+          @open-table="openTableTab"
+          @open-table-details="openTableDetailsTab"
+          @copy-table="handleCopyTable"
+          @paste-table="openPasteTable"
+          @refresh="refresh"
+          @open-query="openSavedQueryTab"
+          @delete-query="deleteSavedQuery"
+          @open-page="openNotebookPageTab"
+          @page-deleted="closeNotebookPageTab"
+          @open-file="openSqlFileTab"
+          @open-snapshot="openSnapshotTab($event)"
+        />
       </div>
     </div>
 
