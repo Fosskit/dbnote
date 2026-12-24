@@ -127,15 +127,25 @@ function metricLabel(m: MetricSpec): string {
   return `${m.method}_${m.column}`;
 }
 
+function toFiniteNums(vals: unknown[]): number[] {
+  const out: number[] = [];
+  for (const v of vals) {
+    if (v === null || v === undefined || String(v).trim() === "") continue;
+    const n = Number(v);
+    if (Number.isFinite(n)) out.push(n);
+  }
+  return out;
+}
+
 function computeMetricValue(vals: unknown[], method: AggMethod, grandSum: number): number {
   if (method === "count") return vals.length;
   if (method === "distinct") return new Set(vals.map((v) => String(v ?? ""))).size;
-  const nums = vals.map((v) => Number(v)).filter((n) => Number.isFinite(n));
+  const nums = toFiniteNums(vals);
   if (nums.length === 0) return 0;
   if (method === "sum") return Number(nums.reduce((a, b) => a + b, 0).toFixed(4));
   if (method === "avg") return Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4));
-  if (method === "min") return Math.min(...nums);
-  if (method === "max") return Math.max(...nums);
+  if (method === "min") return nums.reduce((a, b) => (b < a ? b : a), nums[0]);
+  if (method === "max") return nums.reduce((a, b) => (b > a ? b : a), nums[0]);
   if (method === "median") {
     const sorted = [...nums].sort((a, b) => a - b);
     const mid = Math.floor(sorted.length / 2);

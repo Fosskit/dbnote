@@ -52,31 +52,40 @@ const seriesData = computed(() => {
   const yIdx = props.columns.indexOf(yCol.value);
   if (xIdx < 0) return [];
 
-  const buckets = new Map<string, number[]>();
+  const buckets = new Map<string, { count: number; nums: number[] }>();
   for (const r of props.rows) {
     const label = r[xIdx] === null || r[xIdx] === undefined ? "(null)" : String(r[xIdx]);
-    if (!buckets.has(label)) buckets.set(label, []);
-    const rawY = yIdx >= 0 ? Number(r[yIdx]) : 1;
-    buckets.get(label)!.push(Number.isFinite(rawY) ? rawY : 0);
+    if (!buckets.has(label)) buckets.set(label, { count: 0, nums: [] });
+    const bucket = buckets.get(label)!;
+    bucket.count++;
+    if (yIdx >= 0) {
+      const raw = r[yIdx];
+      if (raw !== null && raw !== undefined && String(raw).trim() !== "") {
+        const n = Number(raw);
+        if (Number.isFinite(n)) bucket.nums.push(n);
+      }
+    }
   }
 
   const out: Array<{ label: string; value: number; count: number }> = [];
-  for (const [label, vals] of buckets.entries()) {
+  for (const [label, bucket] of buckets.entries()) {
+    const { count, nums } = bucket;
     let val = 0;
-    if (aggKind.value === "count") val = vals.length;
-    else if (aggKind.value === "sum") val = vals.reduce((a, b) => a + b, 0);
-    else if (aggKind.value === "avg") val = vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length);
-    else if (aggKind.value === "min") val = Math.min(...vals);
-    else if (aggKind.value === "max") val = Math.max(...vals);
-    out.push({ label, value: Number(val.toFixed(2)), count: vals.length });
+    if (aggKind.value === "count") val = count;
+    else if (nums.length > 0) {
+      if (aggKind.value === "sum") val = nums.reduce((a, b) => a + b, 0);
+      else if (aggKind.value === "avg") val = nums.reduce((a, b) => a + b, 0) / nums.length;
+      else if (aggKind.value === "min") val = nums.reduce((a, b) => (b < a ? b : a), nums[0]);
+      else if (aggKind.value === "max") val = nums.reduce((a, b) => (b > a ? b : a), nums[0]);
+    }
+    out.push({ label, value: Number(val.toFixed(2)), count });
   }
   return out.slice(0, maxCategories.value);
 });
 
-const maxValue = computed(() => {
-  const vals = seriesData.value.map((d) => d.value);
-  return Math.max(1, ...vals);
-});
+const maxValue = computed(() =>
+  seriesData.value.reduce((acc, d) => (d.value > acc ? d.value : acc), 1),
+);
 
 const totalSum = computed(() =>
   Math.max(1e-9, seriesData.value.reduce((s, d) => s + Math.max(0, d.value), 0)),

@@ -29,7 +29,12 @@ const props = defineProps<{
 
 const snapshot = ref<NotebookSnapshot | null>(null);
 const loading = ref(false);
+const loadError = ref<string | null>(null);
 const subTab = ref<"data" | "group" | "chart" | "compare" | "stats">(props.initialSubTab ?? "data");
+
+watch(() => props.initialSubTab, (t) => {
+  if (t) subTab.value = t;
+});
 
 // Filtering & sorting
 type FilterOp = "contains" | "eq" | "neq" | "gt" | "lt" | "gte" | "lte" | "empty" | "not_empty";
@@ -47,21 +52,14 @@ const sortDir = ref<"asc" | "desc">("asc");
 const pageIndex = ref(0);
 const pageSize = ref(50);
 
-// Grouping
-const groupByCol = ref("");
-const groupByCol2 = ref("");
-const aggMetricCol = ref("");
-const aggOp = ref<"count" | "sum" | "avg" | "min" | "max" | "distinct">("count");
-
 async function loadSnapshot() {
   loading.value = true;
+  loadError.value = null;
   try {
-    const res = await api.loadSnapshotRaw(props.snapshotId);
-    snapshot.value = res;
-    if (res && res.columns.length > 0) {
-      groupByCol.value = res.columns[0];
-      aggMetricCol.value = res.columns[1] ?? res.columns[0];
-    }
+    snapshot.value = await api.loadSnapshotRaw(props.snapshotId);
+  } catch (err) {
+    snapshot.value = null;
+    loadError.value = err instanceof Error ? err.message : String(err);
   } finally {
     loading.value = false;
   }
@@ -84,11 +82,6 @@ const colOptions = computed<SelectOption<string>[]>(() =>
   (snapshot.value?.columns ?? []).map((c) => ({ value: c, label: c })),
 );
 
-const optionalColOptions = computed<SelectOption<string>[]>(() => [
-  { value: "", label: "(None)" },
-  ...colOptions.value,
-]);
-
 const opOptions: SelectOption<string>[] = [
   { value: "contains", label: "contains" },
   { value: "eq", label: "=" },
@@ -99,15 +92,6 @@ const opOptions: SelectOption<string>[] = [
   { value: "lte", label: "<=" },
   { value: "empty", label: "is empty" },
   { value: "not_empty", label: "not empty" },
-];
-
-const aggOpOptions: SelectOption<string>[] = [
-  { value: "count", label: "COUNT(*)" },
-  { value: "sum", label: "SUM" },
-  { value: "avg", label: "AVG" },
-  { value: "min", label: "MIN" },
-  { value: "max", label: "MAX" },
-  { value: "distinct", label: "COUNT DISTINCT" },
 ];
 
 function addFilter() {
@@ -129,13 +113,15 @@ function matchesRule(cell: unknown, rule: FilterRule): boolean {
   if (rule.op === "contains") return strCell.toLowerCase().includes(needle.toLowerCase());
   if (rule.op === "eq") return strCell.toLowerCase() === needle.toLowerCase();
   if (rule.op === "neq") return strCell.toLowerCase() !== needle.toLowerCase();
-  const numCell = Number(cell);
-  const numNeedle = Number(needle);
-  if (Number.isFinite(numCell) && Number.isFinite(numNeedle) && needle.trim() !== "") {
-    if (rule.op === "gt") return numCell > numNeedle;
-    if (rule.op === "lt") return numCell < numNeedle;
-    if (rule.op === "gte") return numCell >= numNeedle;
-    if (rule.op === "lte") return numCell <= numNeedle;
+  if (!isEmpty && needle.trim() !== "") {
+    const numCell = Number(cell);
+    const numNeedle = Number(needle);
+    if (Number.isFinite(numCell) && Number.isFinite(numNeedle)) {
+      if (rule.op === "gt") return numCell > numNeedle;
+      if (rule.op === "lt") return numCell < numNeedle;
+      if (rule.op === "gte") return numCell >= numNeedle;
+      if (rule.op === "lte") return numCell <= numNeedle;
+    }
   }
   if (rule.op === "gt") return strCell > needle;
   if (rule.op === "lt") return strCell < needle;
@@ -181,6 +167,9 @@ const filteredRows = computed(() => {
 });
 
 const totalPages = computed(() => Math.max(1, Math.ceil(filteredRows.value.length / pageSize.value)));
+watch(totalPages, (tp) => {
+  if (pageIndex.value >= tp) pageIndex.value = 0;
+});
 const pagedRows = computed(() => {
   const start = pageIndex.value * pageSize.value;
   return filteredRows.value.slice(start, start + pageSize.value);
@@ -195,48 +184,6 @@ function toggleSort(col: string) {
   }
 }
 
-// Grouping computation
-const groupedResult = computed(() => {
-  if (!snapshot.value || !groupByCol.value) return { columns: [] as string[], rows: [] as unknown[][] };
-  const cols = snapshot.value.columns;
-  const g1 = cols.indexOf(groupByCol.value);
-  const g2 = groupByCol2.value ? cols.indexOf(groupByCol2.value) : -1;
-  const mIdx = cols.indexOf(aggMetricCol.value);
-  if (g1 < 0) return { columns: [], rows: [] };
-
-  const buckets = new Map<string, { keys: string[]; vals: unknown[] }>();
-  for (const row of filteredRows.value) {
-    const k1 = row[g1] === null || row[g1] === undefined ? "(null)" : String(row[g1]);
-    const k2 = g2 >= 0 ? (row[g2] === null || row[g2] === undefined ? "(null)" : String(row[g2])) : null;
-    const key = k2 !== null ? `${k1}\u0000${k2}` : k1;
-    if (!buckets.has(key)) {
-      buckets.set(key, { keys: k2 !== null ? [k1, k2] : [k1], vals: [] });
-    }
-    if (mIdx >= 0) buckets.get(key)!.vals.push(row[mIdx]);
-  }
-
-  const metricLabel = aggOp.value === "count" ? "count" : `${aggOp.value}(${aggMetricCol.value})`;
-  const outCols = g2 >= 0 ? [groupByCol.value, groupByCol2.value, metricLabel] : [groupByCol.value, metricLabel];
-  const outRows: unknown[][] = [];
-
-  for (const entry of buckets.values()) {
-    let aggVal: number | string = entry.vals.length;
-    if (aggOp.value === "distinct") {
-      aggVal = new Set(entry.vals.map((v) => String(v ?? ""))).size;
-    } else if (aggOp.value !== "count") {
-      const nums = entry.vals.map((v) => Number(v)).filter((n) => Number.isFinite(n));
-      if (nums.length === 0) aggVal = 0;
-      else if (aggOp.value === "sum") aggVal = Number(nums.reduce((a, b) => a + b, 0).toFixed(4));
-      else if (aggOp.value === "avg") aggVal = Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4));
-      else if (aggOp.value === "min") aggVal = Math.min(...nums);
-      else if (aggOp.value === "max") aggVal = Math.max(...nums);
-    }
-    outRows.push([...entry.keys, aggVal]);
-  }
-  outRows.sort((a, b) => Number(b[b.length - 1]) - Number(a[a.length - 1]));
-  return { columns: outCols, rows: outRows };
-});
-
 // Column statistics
 const columnStats = computed(() => {
   if (!snapshot.value) return [];
@@ -247,7 +194,7 @@ const columnStats = computed(() => {
     const nums: number[] = [];
     for (const r of filteredRows.value) {
       const v = r[idx];
-      if (v === null || v === undefined || v === "") {
+      if (v === null || v === undefined || String(v).trim() === "") {
         nulls++;
       } else {
         nonNull++;
@@ -257,16 +204,27 @@ const columnStats = computed(() => {
       }
     }
     const isNumeric = nums.length > 0 && nums.length === nonNull;
-    const sum = isNumeric ? nums.reduce((a, b) => a + b, 0) : null;
+    let minVal = 0;
+    let maxVal = 0;
+    let sumVal = 0;
+    if (isNumeric) {
+      minVal = nums[0];
+      maxVal = nums[0];
+      for (const n of nums) {
+        if (n < minVal) minVal = n;
+        if (n > maxVal) maxVal = n;
+        sumVal += n;
+      }
+    }
     return {
       name: col,
       nonNull,
       nulls,
       distinct: distinct.size,
-      min: isNumeric ? Math.min(...nums) : "-",
-      max: isNumeric ? Math.max(...nums) : "-",
-      sum: sum !== null ? Number(sum.toFixed(4)) : "-",
-      avg: sum !== null ? Number((sum / nums.length).toFixed(4)) : "-",
+      min: isNumeric ? minVal : "-",
+      max: isNumeric ? maxVal : "-",
+      sum: isNumeric ? Number(sumVal.toFixed(4)) : "-",
+      avg: isNumeric ? Number((sumVal / nums.length).toFixed(4)) : "-",
     };
   });
 });
@@ -287,6 +245,7 @@ function exportCsv(cols: string[], rows: unknown[][], filename: string) {
 <template>
   <div class="flex flex-col h-full w-full overflow-hidden p-3 gap-3 text-xs">
     <div v-if="loading" class="p-6 text-center dbn-muted">Loading snapshot...</div>
+    <div v-else-if="loadError" class="p-6 text-center text-rose-400">{{ loadError }}</div>
     <div v-else-if="!snapshot" class="p-6 text-center dbn-muted">Snapshot not found.</div>
 
     <template v-else>
@@ -335,15 +294,11 @@ function exportCsv(cols: string[], rows: unknown[][], filename: string) {
           </button>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div v-if="subTab !== 'group'" class="flex items-center gap-2">
           <button
             type="button"
             class="px-2.5 py-1 rounded border dbn-border dbn-elevated inline-flex items-center gap-1"
-            @click="
-              subTab === 'group'
-                ? exportCsv(groupedResult.columns, groupedResult.rows, `snapshot-grouped-${snapshot.id}.csv`)
-                : exportCsv(snapshot.columns, filteredRows, `snapshot-filtered-${snapshot.id}.csv`)
-            "
+            @click="exportCsv(snapshot.columns, filteredRows, `snapshot-filtered-${snapshot.id}.csv`)"
           >
             <Download class="w-3.5 h-3.5" /> Export CSV
           </button>

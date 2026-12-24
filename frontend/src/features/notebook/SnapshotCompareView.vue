@@ -35,14 +35,26 @@ onMounted(async () => {
   if (firstOther) otherId.value = firstOther.id;
 });
 
+let loadSeq = 0;
+
 watch(otherId, async (id) => {
+  const seq = ++loadSeq;
   otherSnapshot.value = null;
   if (!id) return;
   loadingOther.value = true;
   try {
-    otherSnapshot.value = await api.loadSnapshotRaw(id);
+    const loaded = await api.loadSnapshotRaw(id);
+    if (seq === loadSeq) {
+      otherSnapshot.value = loaded;
+    }
+  } catch {
+    if (seq === loadSeq) {
+      otherSnapshot.value = null;
+    }
   } finally {
-    loadingOther.value = false;
+    if (seq === loadSeq) {
+      loadingOther.value = false;
+    }
   }
 });
 
@@ -121,12 +133,15 @@ const diffResult = computed(() => {
       }
     }
   }
-  return { rows: rows.slice(0, 500), added, removed, modified, unchanged, cols };
+  return { rows, added, removed, modified, unchanged, cols };
 });
 
 const visibleRows = computed(() => {
-  if (statusFilter.value === "all") return diffResult.value.rows;
-  return diffResult.value.rows.filter((r) => r.status === statusFilter.value);
+  const filtered =
+    statusFilter.value === "all"
+      ? diffResult.value.rows
+      : diffResult.value.rows.filter((r) => r.status === statusFilter.value);
+  return filtered.slice(0, 500);
 });
 </script>
 
