@@ -20,7 +20,17 @@ import webview
 
 from core.version import APP_NAME, APP_VERSION, get_bundle_dir, get_default_data_dir
 from api import DATA_DIR, app, mount_frontend_dist
-from win32_frame import apply_borderless_aero_snap, start_native_drag
+from win32_frame import apply_borderless_aero_snap, set_app_user_model_id, set_window_icon, start_native_drag
+
+
+def _resolve_icon_path() -> Path | None:
+    for candidate in (
+        get_bundle_dir() / "assets" / "dbnote.ico",
+        _ROOT / "packaging" / "assets" / "dbnote.ico",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 class WindowApi:
@@ -82,6 +92,8 @@ def main() -> None:
     parser.add_argument("--dev-url", default=os.environ.get("DBNOTE_DEV_URL", "http://localhost:5173"))
     args = parser.parse_args()
 
+    set_app_user_model_id("Fosskit.DBNote")
+    icon_path = _resolve_icon_path()
     window_api = WindowApi()
 
     if args.dev:
@@ -115,8 +127,12 @@ def main() -> None:
                 js_api=window_api,
             )
             window_api.bind(win)
-            win.events.shown += lambda: apply_borderless_aero_snap(win)
-            webview.start(debug=True)
+            def _on_dev_shown() -> None:
+                apply_borderless_aero_snap(win)
+                set_window_icon(win, icon_path)
+
+            win.events.shown += _on_dev_shown
+            webview.start(debug=True, icon=str(icon_path) if icon_path else None)
         finally:
             backend_proc.terminate()
             backend_proc.wait(timeout=5)
@@ -145,10 +161,18 @@ def main() -> None:
         js_api=window_api,
     )
     window_api.bind(win)
-    win.events.shown += lambda: apply_borderless_aero_snap(win)
+    def _on_shown() -> None:
+        apply_borderless_aero_snap(win)
+        set_window_icon(win, icon_path)
+
+    win.events.shown += _on_shown
     webview_storage = DATA_DIR / "webview"
     webview_storage.mkdir(parents=True, exist_ok=True)
-    webview.start(private_mode=False, storage_path=str(webview_storage))
+    webview.start(
+        private_mode=False,
+        storage_path=str(webview_storage),
+        icon=str(icon_path) if icon_path else None,
+    )
     server.should_exit = True
 
 

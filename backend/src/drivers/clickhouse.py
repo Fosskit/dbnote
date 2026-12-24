@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from typing import Any, AsyncIterator, Callable
 
@@ -8,6 +9,8 @@ from drivers.base import (
     DriverNotInstalledError,
     _qualify_backtick,
     _quote_backtick,
+    register_query_canceller,
+    unregister_query_canceller,
 )
 from models import (
     ConnectionConfig,

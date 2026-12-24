@@ -13,6 +13,13 @@ if sys.platform == "win32":
     WM_NCCALCSIZE = 0x0083
     WM_NCHITTEST = 0x0084
     WM_NCLBUTTONDOWN = 0x00A1
+    WM_SETICON = 0x0080
+
+    ICON_SMALL = 0
+    ICON_BIG = 1
+    IMAGE_ICON = 1
+    LR_LOADFROMFILE = 0x0010
+    LR_DEFAULTSIZE = 0x0040
 
     HTCLIENT = 1
     HTCAPTION = 2
@@ -86,6 +93,15 @@ if sys.platform == "win32":
     user32.GetCursorPos.restype = wintypes.BOOL
     user32.SendMessageW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
     user32.SendMessageW.restype = ctypes.c_ssize_t
+    user32.LoadImageW.argtypes = [
+        wintypes.HINSTANCE,
+        wintypes.LPCWSTR,
+        ctypes.c_uint,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+    ]
+    user32.LoadImageW.restype = wintypes.HANDLE
 
     _KEEPALIVE: list[object] = []
 
@@ -103,6 +119,54 @@ def _resolve_hwnd(window: object) -> int:
         title = getattr(window, "title", "")
         hwnd = int(user32.FindWindowW(None, str(title)))
     return hwnd
+
+
+def set_app_user_model_id(app_id: str = "Fosskit.DBNote") -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        shell32 = ctypes.WinDLL("shell32")
+        shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:
+        pass
+
+
+def set_window_icon(window: object, ico_path: object) -> None:
+    """Sets the Win32 taskbar and Alt+Tab icon for a PyWebView window."""
+    if sys.platform != "win32" or not ico_path:
+        return
+    path_str = str(ico_path)
+    hwnd = _resolve_hwnd(window)
+    if not hwnd:
+        return
+
+    def _apply() -> None:
+        h_small = user32.LoadImageW(None, path_str, IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+        h_big = user32.LoadImageW(None, path_str, IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE)
+        if h_small:
+            _KEEPALIVE.append(h_small)
+            user32.SendMessageW(wintypes.HWND(hwnd), WM_SETICON, ICON_SMALL, h_small)
+        if h_big:
+            _KEEPALIVE.append(h_big)
+            user32.SendMessageW(wintypes.HWND(hwnd), WM_SETICON, ICON_BIG, h_big)
+        native = getattr(window, "native", None)
+        if native is not None:
+            try:
+                from System.Drawing import Icon as WinFormsIcon
+
+                icon_obj = WinFormsIcon(path_str)
+                _KEEPALIVE.append(icon_obj)
+                native.Icon = icon_obj
+            except Exception:
+                pass
+
+    native = getattr(window, "native", None)
+    if native is not None and getattr(native, "InvokeRequired", False):
+        from System import Action
+
+        native.BeginInvoke(Action(_apply))
+    else:
+        _apply()
 
 
 def start_native_drag(window: object) -> None:

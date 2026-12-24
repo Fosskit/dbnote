@@ -262,6 +262,9 @@ async def rollback_transaction(connection_id: str) -> TransactionStatus:
 
 
 
+_SYSTEM_DBS = {"information_schema", "mysql", "performance_schema", "sys", "system"}
+
+
 @router.get("/api/connections/{connection_id}/schema-cache", response_model=ConnectionSchemaCache)
 async def get_connection_schema_cache(
     connection_id: str,

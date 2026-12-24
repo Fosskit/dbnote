@@ -1,12 +1,15 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 BACKEND_SRC = ROOT / "backend" / "src"
 FRONTEND_DIST = ROOT / "frontend" / "dist"
 
-datas = [(str(FRONTEND_DIST), "frontend/dist")]
+datas = [
+    (str(FRONTEND_DIST), "frontend/dist"),
+    (str(ROOT / "packaging" / "assets"), "assets"),
+]
 binaries = []
 hiddenimports = [
     "api",
@@ -33,9 +36,14 @@ hiddenimports = [
     "sqlglot",
     "aiosqlite",
     "httpx",
+    "openpyxl",
+    "et_xmlfile",
 ]
 
-for pkg in ("webview", "sqlglot", "uvicorn", "fastapi", "pydantic", "pymysql", "clickhouse_connect", "redis"):
+for local_pkg in ("api", "core", "drivers", "formats", "sql", "models"):
+    hiddenimports += collect_submodules(local_pkg)
+
+for pkg in ("webview", "sqlglot", "uvicorn", "fastapi", "pydantic", "pymysql", "clickhouse_connect", "redis", "openpyxl"):
     try:
         d, b, h = collect_all(pkg)
         datas += d
@@ -70,6 +78,7 @@ exe = EXE(
     upx=True,
     console=False,
     disable_windowed_traceback=False,
+    icon=str(ROOT / "packaging" / "assets" / "dbnote.ico"),
 )
 coll = COLLECT(
     exe,

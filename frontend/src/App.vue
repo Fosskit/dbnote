@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { Activity, BookOpen, ClipboardCopy, Copy, Loader2, Minus, Square, Wrench, X } from "lucide-vue-next";
+import { Activity, ClipboardCopy, Copy, Loader2, Minus, Square, Wrench, X } from "lucide-vue-next";
 import {
   api,
   type BackgroundJob,
@@ -808,12 +808,7 @@ onBeforeUnmount(() => {
       @dblclick="windowToggleMaximize"
     >
       <div class="flex items-center gap-2 pointer-events-none">
-        <div
-          class="w-5 h-5 rounded flex items-center justify-center shadow-sm"
-          style="background-color: var(--dbn-accent)"
-        >
-          <BookOpen class="w-3 h-3 text-white" />
-        </div>
+        <img src="/logo.png" alt="DBNote" class="w-5 h-5 rounded object-contain" />
         <span class="text-xs font-semibold tracking-tight">DBNote</span>
         <span class="text-[10px] font-mono px-1.5 py-0.5 rounded dbn-elevated border dbn-border dbn-muted">
           v{{ systemInfo?.version || "0.2.0-beta.1" }}
