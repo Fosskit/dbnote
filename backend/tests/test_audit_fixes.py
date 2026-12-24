@@ -155,6 +155,18 @@ async def test_export_sql_query_and_saved_import_and_transfer(tmp_path: Path) ->
     )
     assert inserted == 2
 
+    # Append into existing table (verifies ExcelColumnMapping.source_name fix)
+    appended, _ = await stream_transfer_table(
+        source_config=src_conn,
+        source_table="items",
+        source_database=None,
+        target_config=tgt_conn,
+        target_table="items_copy",
+        target_database=None,
+        strategy="append",
+    )
+    assert appended == 2
+
     # Saved Excel import task
     xlsx_path = tmp_path / "import.xlsx"
     wb = openpyxl.Workbook()
@@ -235,3 +247,53 @@ def test_query_canceller_by_connection() -> None:
         assert called is True
     finally:
         unregister_query_canceller("q1")
+
+
+@pytest.mark.asyncio
+async def test_transfer_rows_prod_guard_and_redis_comments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import HTTPException
+
+    import api.deps as deps
+    from api.routers.transfer import transfer_rows_endpoint
+    from drivers.redis_driver import RedisDriver
+    from models import RowsTransferRequest
+
+    monkeypatch.setenv("DBNOTE_ALLOW_KEYFILE", "1")
+    store = ConnectionStore(tmp_path)
+    prod_conn = ConnectionConfig(
+        id="prod_tgt",
+        name="Prod Target",
+        driver="sqlite",
+        environment="prod",
+        database_path=str(tmp_path / "prod.db"),
+    )
+    store.save_connection(prod_conn)
+    monkeypatch.setattr(deps, "_conn_store", store)
+    import api.routers.transfer as transfer_router
+
+    monkeypatch.setattr(transfer_router, "_conn_store", store)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await transfer_rows_endpoint(
+            RowsTransferRequest(
+                target_connection_id="prod_tgt",
+                target_table="items",
+                strategy="create",
+                columns=["id"],
+                rows=[[1]],
+                allow_destructive=False,
+            )
+        )
+    assert exc_info.value.status_code == 403
+
+    class _FakeRedis:
+        def execute_command(self, *args):
+            return "PONG"
+
+        def close(self):
+            pass
+
+    drv = RedisDriver(ConnectionConfig(id="r1", name="Redis", driver="redis"))
+    monkeypatch.setattr(drv, "_client", lambda database_override=None: _FakeRedis())
+    cols, rows, _, msg = await drv.execute("-- comment line\n# hash comment\nPING")
+    assert cols == ["result"] and rows == [["PONG"]] and msg is None
