@@ -112,12 +112,14 @@ async function loadDatabases() {
     databases.value = list;
     const conn = props.connections.find((c) => c.id === cfg.value.connectionId);
     const defaultDb = conn?.database && list.includes(conn.database) ? conn.database : (list[0] ?? "");
-    if (defaultDb) {
-      activeDb.value = defaultDb;
+    const firstSelected = cfg.value.databases.find((d) => d.database && list.includes(d.database))?.database;
+    const targetDb = firstSelected || defaultDb;
+    if (targetDb) {
+      activeDb.value = targetDb;
       if (cfg.value.databases.length === 0) {
-        cfg.value.databases = [{ database: defaultDb, allTables: true, tables: [] }];
+        cfg.value.databases = [{ database: targetDb, allTables: true, tables: [] }];
       }
-      void loadTablesForDb(defaultDb);
+      void loadTablesForDb(targetDb);
     }
   } finally {
     loadingDbs.value = false;
@@ -197,6 +199,17 @@ watch(
     void loadDatabases();
   },
   { immediate: true },
+);
+
+watch(
+  () => cfg.value.databases.map((d) => d.database).join("\0"),
+  () => {
+    const first = cfg.value.databases[0]?.database;
+    if (first && databases.value.includes(first) && activeDb.value !== first) {
+      activeDb.value = first;
+      void loadTablesForDb(first);
+    }
+  },
 );
 </script>
 
