@@ -15,6 +15,7 @@ import {
   type UpdateCheckResult,
 } from "./lib/api";
 import AppIcon from "./components/ui/AppIcon.vue";
+import AppTooltip from "./components/ui/AppTooltip.vue";
 import type { SelectOption } from "./components/ui/AppSelect.vue";
 import QuickSearchModal, { type QuickSearchMode } from "./components/ui/QuickSearchModal.vue";
 import DockPanelContent from "./components/layout/DockPanelContent.vue";
@@ -818,29 +819,29 @@ const dockCommonProps = computed(() => ({
 }));
 
 const dockCommonListeners = {
-  "start-drag": startDrag,
-  "end-drag": endDrag,
-  "drop-zone": (z: Parameters<typeof movePanelToZone>[1]) => movePanelToZone(draggingPanelId.value!, z),
-  "close-panel": togglePanel,
-  "register-ref": registerSidebarRef,
-  "open-drivers": () => { driversDialogOpen.value = true; },
-  "import-excel": (ev?: { connectionId?: string; database?: string }) => openExcelImport(ev?.connectionId, ev?.database),
-  "new-connection": () => { editingConn.value = null; connDialogOpen.value = true; },
-  "edit-connection": (c: ConnectionConfig) => { editingConn.value = c; connDialogOpen.value = true; },
-  "select-connection": (id: string) => { activeConnectionId.value = id; },
-  "expanded-change": handleExplorerExpandedChange,
-  "new-query": (p?: Parameters<typeof createNewQuery>[0]) => createNewQuery(p),
-  "open-table": openTableTab,
-  "open-table-details": openTableDetailsTab,
-  "copy-table": handleCopyTable,
-  "paste-table": openPasteTable,
+  startDrag,
+  endDrag,
+  dropZone: (z: Parameters<typeof movePanelToZone>[1]) => movePanelToZone(draggingPanelId.value!, z),
+  closePanel: togglePanel,
+  registerRef: registerSidebarRef,
+  openDrivers: () => { driversDialogOpen.value = true; },
+  importExcel: (ev?: { connectionId?: string; database?: string }) => openExcelImport(ev?.connectionId, ev?.database),
+  newConnection: () => { editingConn.value = null; connDialogOpen.value = true; },
+  editConnection: (c: ConnectionConfig) => { editingConn.value = c; connDialogOpen.value = true; },
+  selectConnection: (id: string) => { activeConnectionId.value = id; },
+  expandedChange: handleExplorerExpandedChange,
+  newQuery: (p?: Parameters<typeof createNewQuery>[0]) => createNewQuery(p),
+  openTable: openTableTab,
+  openTableDetails: openTableDetailsTab,
+  copyTable: handleCopyTable,
+  pasteTable: openPasteTable,
   refresh,
-  "open-query": openSavedQueryTab,
-  "delete-query": deleteSavedQuery,
-  "open-page": openNotebookPageTab,
-  "page-deleted": closeNotebookPageTab,
-  "open-file": openSqlFileTab,
-  "open-snapshot": openSnapshotTab,
+  openQuery: openSavedQueryTab,
+  deleteQuery: deleteSavedQuery,
+  openPage: openNotebookPageTab,
+  pageDeleted: closeNotebookPageTab,
+  openFile: openSqlFileTab,
+  openSnapshot: openSnapshotTab,
 };
 </script>
 
@@ -1298,5 +1299,6 @@ const dockCommonListeners = {
         }
       "
     />
+    <AppTooltip />
   </div>
 </template>

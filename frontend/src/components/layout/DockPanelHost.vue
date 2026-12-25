@@ -163,12 +163,14 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
       >
         <!-- Draggable Panel Header -->
         <div
-          draggable="true"
-          class="h-7 px-2 border-b dbn-border dbn-elevated flex items-center justify-between text-[11px] font-semibold capitalize tracking-wide dbn-muted cursor-grab active:cursor-grabbing select-none flex-shrink-0"
-          @dragstart="onDragStart($event, panel.id)"
-          @dragend="emit('end-drag')"
+          class="h-7 px-2 border-b dbn-border dbn-elevated flex items-center justify-between text-[11px] font-semibold capitalize tracking-wide dbn-muted select-none flex-shrink-0"
         >
-          <span class="flex items-center gap-1.5 truncate">
+          <span
+            draggable="true"
+            class="flex items-center gap-1.5 truncate flex-1 min-w-0 cursor-grab active:cursor-grabbing"
+            @dragstart="onDragStart($event, panel.id)"
+            @dragend="emit('end-drag')"
+          >
             <GripVertical class="w-3 h-3 opacity-60 flex-shrink-0" />
             <AppIcon
               :name="PANEL_ICON_META[panel.id].icon"
@@ -177,11 +179,11 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
             />
             <span class="truncate">{{ panel.title }}</span>
           </span>
-          <div class="flex items-center gap-0.5" @mousedown.stop>
+          <div class="flex items-center gap-0.5 flex-shrink-0" @mousedown.stop>
             <slot name="actions" :panel-id="panel.id" />
             <button
               type="button"
-              class="p-0.5 rounded hover:text-rose-400"
+              class="p-0.5 rounded hover:bg-white/10 hover:text-rose-400 transition-colors"
               title="Hide panel"
               @click.stop="emit('close-panel', panel.id)"
             >
