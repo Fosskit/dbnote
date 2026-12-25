@@ -14,13 +14,15 @@ import {
 import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
 import ProdConfirmDialog from "@/features/connections/ProdConfirmDialog.vue";
-import { api, type TableColumnInfo, type TableRowsPage, type TableRowUpdate } from "@/lib/api";
+import { api, type DriverKind, type TableColumnInfo, type TableRowsPage, type TableRowUpdate } from "@/lib/api";
+import { quoteIdent } from "@/features/explorer/explorerSqlTemplates";
 import { formatCellText, formatRowAsCsv, formatRowAsJson, formatRowAsSqlInsert, sqlLiteral } from "@/lib/rowCopyUtils";
 import TableDetailsTab from "@/features/explorer/TableDetailsTab.vue";
 
 const props = defineProps<{
   connectionId: string;
   connectionName?: string;
+  driver?: DriverKind;
   environment?: "dev" | "staging" | "prod";
   database?: string;
   tableName: string;
@@ -314,11 +316,11 @@ async function onSelectGridMenu(id: string) {
   const row = rIdx !== null ? rowsPage.value?.rows[rIdx] : undefined;
 
   if (id === "sort-asc" && gridMenu.colName) {
-    orderBy.value = `${gridMenu.colName} ASC`;
+    orderBy.value = `${quoteIdent(gridMenu.colName, props.driver ?? "sqlite")} ASC`;
     pageIndex.value = 0;
     await loadData();
   } else if (id === "sort-desc" && gridMenu.colName) {
-    orderBy.value = `${gridMenu.colName} DESC`;
+    orderBy.value = `${quoteIdent(gridMenu.colName, props.driver ?? "sqlite")} DESC`;
     pageIndex.value = 0;
     await loadData();
   } else if (id === "clear-sort") {
@@ -340,10 +342,11 @@ async function onSelectGridMenu(id: string) {
   } else if (id === "copy-row-sql" && row) {
     await navigator.clipboard?.writeText(formatRowAsSqlInsert(props.tableName, cols, row)).catch(() => undefined);
   } else if (id === "filter-val" && gridMenu.colName) {
+    const qCol = quoteIdent(gridMenu.colName, props.driver ?? "sqlite");
     whereClause.value =
       gridMenu.cellValue === null || gridMenu.cellValue === undefined
-        ? `${gridMenu.colName} IS NULL`
-        : `${gridMenu.colName} = ${sqlLiteral(gridMenu.cellValue)}`;
+        ? `${qCol} IS NULL`
+        : `${qCol} = ${sqlLiteral(gridMenu.cellValue)}`;
     pageIndex.value = 0;
     await loadData();
   } else if (id === "clear-filter") {
@@ -754,10 +757,10 @@ onMounted(() => {
         }
       "
       @confirm="
-        (allowDestr) => {
+        () => {
           prodConfirm.open = false;
           autoEditKey = null;
-          void commitAllChanges(allowDestr, true);
+          void commitAllChanges(true, true);
         }
       "
     />

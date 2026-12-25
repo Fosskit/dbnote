@@ -43,21 +43,23 @@ const emit = defineEmits<{
   editConnection: [conn: ConnectionConfig];
   duplicateConnection: [conn: ConnectionConfig];
   openTools: [payload: { kind: TaskKind; title: string; config: Record<string, unknown> }];
+  openSessions: [];
   selectConnection: [connectionId: string];
   expandedChange: [payload: { conns: string[]; dbs: string[] }];
-  newQuery: [payload?: { connectionId: string; database?: string }];
+  newQuery: [payload?: { connectionId: string; database?: string; sql?: string }];
   openTable: [payload: { connectionId: string; database?: string; tableName: string }];
   openTableDetails: [payload: { connectionId: string; database?: string; tableName: string; subTab?: "columns" | "indexes" | "fks" | "triggers" | "ddl" }];
   copyTable: [payload: { connectionId: string; database?: string; tableName: string }];
   pasteTable: [payload: { targetConnectionId: string; targetDatabase?: string }];
   disconnected: [connectionId: string];
+  txRolledBack: [connectionId: string];
   refresh: [];
   openQuery: [query: SavedQuery];
   deleteQuery: [id: string];
   openPage: [payload: { pageId: string; title: string; diaryMode: boolean }];
   pageDeleted: [pageId: string];
   openFile: [payload: { path: string; content: string }];
-  openSnapshot: [payload: { snapshot: SnapshotSummary; subTab?: "data" | "group" | "chart" | "compare" | "stats" }];
+  openSnapshot: [payload: { snapshot: SnapshotSummary; tab?: "data" | "group" | "chart" | "compare" | "stats" }];
 }>();
 
 const explorerRef = ref<InstanceType<typeof DatabaseExplorerSidebar> | null>(null);
@@ -146,6 +148,7 @@ function handleHeaderAction({ actionId }: { panelId: PanelId; actionId: string }
         :copied-table="copiedTable"
         :active-table="activeExplorerTable"
         @expanded-change="emit('expandedChange', $event)"
+        @open-sessions="emit('openSessions')"
         @select-connection="emit('selectConnection', $event)"
         @new-connection="emit('newConnection')"
         @edit-connection="emit('editConnection', $event)"
@@ -187,6 +190,7 @@ function handleHeaderAction({ actionId }: { panelId: PanelId; actionId: string }
         v-else-if="panelId === 'active-connections'"
         :ref="(el) => { activeConnectionsRef = el as any; if (el) emit('registerRef', 'active-connections', el); }"
         @disconnected="emit('disconnected', $event)"
+        @tx-rolled-back="emit('txRolledBack', $event)"
       />
       <SnapshotsSidebar
         v-else-if="panelId === 'snapshots'"

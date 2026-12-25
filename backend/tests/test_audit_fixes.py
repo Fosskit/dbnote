@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import sqlite3
 import sys
 import tempfile
 import zipfile
@@ -297,3 +298,268 @@ async def test_transfer_rows_prod_guard_and_redis_comments(tmp_path: Path, monke
     monkeypatch.setattr(drv, "_client", lambda database_override=None: _FakeRedis())
     cols, rows, _, msg = await drv.execute("-- comment line\n# hash comment\nPING")
     assert cols == ["result"] and rows == [["PONG"]] and msg is None
+
+
+def test_connection_store_preserves_visible_dbs_and_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DBNOTE_ALLOW_KEYFILE", "1")
+    store = ConnectionStore(tmp_path)
+    saved = store.save_connection(
+        ConnectionConfig(
+            id="conn_1",
+            name="Primary",
+            driver="sqlite",
+            database_path=":memory:",
+            password="s3cr3t",
+            visible_databases=["main", "analytics"],
+        )
+    )
+    assert saved.has_password is True
+    assert saved.visible_databases == ["main", "analytics"]
+
+    edited = store.save_connection(
+        ConnectionConfig(
+            id="conn_1",
+            name="Primary Renamed",
+            driver="sqlite",
+            database_path=":memory:",
+            password=None,
+            visible_databases=saved.visible_databases,
+        )
+    )
+    assert edited.has_password is True
+    assert edited.visible_databases == ["main", "analytics"]
+
+    dup = store.save_connection(
+        ConnectionConfig(
+            id="conn_1_copy",
+            name="Primary (Copy)",
+            driver="sqlite",
+            database_path=":memory:",
+            password=None,
+        )
+    )
+    assert dup.has_password is False
+
+
+@pytest.mark.asyncio
+async def test_prod_mutate_and_rename_table_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from models import QueryRequest
+
+    monkeypatch.setenv("DBNOTE_ALLOW_KEYFILE", "1")
+    db_file = tmp_path / "prod_guard.db"
+    con = sqlite3.connect(db_file)
+    con.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)")
+    con.execute("INSERT INTO items VALUES (1, 'alpha')")
+    con.commit()
+    con.close()
+
+    store = ConnectionStore(tmp_path)
+    store.save_connection(
+        ConnectionConfig(
+            id="prod_conn",
+            name="Prod",
+            driver="sqlite",
+            environment="prod",
+            database_path=str(db_file),
+        )
+    )
+    qs = QueryService(store)
+
+    with pytest.raises(PermissionError):
+        await qs.mutate_table(
+            "prod_conn",
+            "items",
+            TableMutationRequest(
+                database="main",
+                allow_destructive=False,
+                updates=[TableRowUpdate(where={"id": 1}, values={"name": "beta"})],
+            ),
+        )
+
+    res = await qs.mutate_table(
+        "prod_conn",
+        "items",
+        TableMutationRequest(
+            database="main",
+            allow_destructive=True,
+            updates=[TableRowUpdate(where={"id": 1}, values={"name": "beta"})],
+        ),
+    )
+    assert res.updated == 1
+
+    with pytest.raises(PermissionError):
+        await qs.execute(
+            QueryRequest(
+                connection_id="prod_conn",
+                sql='ALTER TABLE "items" RENAME TO "items_new";',
+                allow_destructive=False,
+                database="main",
+            )
+        )
+
+    await qs.execute(
+        QueryRequest(
+            connection_id="prod_conn",
+            sql='ALTER TABLE "items" RENAME TO "items_new";',
+            allow_destructive=True,
+            database="main",
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_quoted_sort_and_filter_on_reserved_column(tmp_path: Path) -> None:
+    from drivers.sqlite import SqliteDriver
+
+    db_file = tmp_path / "reserved.db"
+    con = sqlite3.connect(db_file)
+    con.execute('CREATE TABLE items (id INTEGER PRIMARY KEY, "order" TEXT)')
+    con.execute("INSERT INTO items VALUES (1, 'first'), (2, 'second')")
+    con.commit()
+    con.close()
+
+    drv = SqliteDriver(str(db_file))
+    page = await drv.fetch_rows(
+        "items",
+        offset=0,
+        limit=50,
+        where_clause="\"order\" = 'first'",
+        order_by='"order" ASC',
+    )
+    assert page.total_rows == 1
+    assert page.rows == [[1, "first"]]
+
+
+def test_disconnect_rolls_back_transaction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    import api.deps as deps
+    import api.routers.connections as r_conn
+    from api import app
+    from core import TransactionManager
+
+    monkeypatch.setenv("DBNOTE_ALLOW_KEYFILE", "1")
+    db_file = tmp_path / "tx_disconnect.db"
+    con = sqlite3.connect(db_file)
+    con.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+    con.commit()
+    con.close()
+
+    store = ConnectionStore(tmp_path)
+    store.save_connection(
+        ConnectionConfig(id="tx_conn", name="TxSQLite", driver="sqlite", database_path=str(db_file))
+    )
+    tx_mgr = TransactionManager()
+    monkeypatch.setattr(deps, "_conn_store", store)
+    monkeypatch.setattr(deps, "_tx_manager", tx_mgr)
+    monkeypatch.setattr(r_conn, "_conn_store", store)
+    monkeypatch.setattr(r_conn, "_tx_manager", tx_mgr)
+
+    client = TestClient(app)
+    import asyncio
+
+    asyncio.run(tx_mgr.begin(store.get_connection("tx_conn")))
+    active = client.get("/api/connections/active").json()
+    assert len(active["sessions"]) == 1
+
+    res = client.post("/api/connections/tx_conn/disconnect")
+    assert res.status_code == 200
+    assert res.json()["closedTransaction"] is True
+    assert client.get("/api/connections/active").json()["sessions"] == []
+
+
+def test_redis_quoted_del_command() -> None:
+    import shlex
+
+    assert shlex.split('DEL "user session:1"') == ["DEL", "user session:1"]
+    assert shlex.split('DEL "a\\"b\\\\c"') == ["DEL", 'a"b\\c']
+
+
+def test_delete_connection_cleans_tx_and_schema_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from fastapi.testclient import TestClient
+
+    import api.deps as deps
+    import api.routers.connections as r_conn
+    from api import app
+    from core import TransactionManager
+
+    monkeypatch.setenv("DBNOTE_ALLOW_KEYFILE", "1")
+    db_file = tmp_path / "del_cleanup.db"
+    con = sqlite3.connect(db_file)
+    con.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+    con.commit()
+    con.close()
+
+    store = ConnectionStore(tmp_path)
+    store.save_connection(
+        ConnectionConfig(id="del_conn", name="DelSQLite", driver="sqlite", database_path=str(db_file))
+    )
+    cache_file = tmp_path / "schema_cache" / "del_conn.json"
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.write_text('{"connectionId": "del_conn"}', encoding="utf-8")
+
+    tx_mgr = TransactionManager()
+    monkeypatch.setattr(deps, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(deps, "_conn_store", store)
+    monkeypatch.setattr(deps, "_tx_manager", tx_mgr)
+    monkeypatch.setattr(r_conn, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(r_conn, "_conn_store", store)
+    monkeypatch.setattr(r_conn, "_tx_manager", tx_mgr)
+
+    asyncio.run(tx_mgr.begin(store.get_connection("del_conn")))
+    client = TestClient(app)
+    assert len(client.get("/api/connections/active").json()["sessions"]) == 1
+
+    res = client.delete("/api/connections/del_conn")
+    assert res.status_code == 200
+    assert client.get("/api/connections/active").json()["sessions"] == []
+    assert not cache_file.exists()
+
+
+def test_delete_connection_cleans_tx_and_schema_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from fastapi.testclient import TestClient
+
+    import api.deps as deps
+    import api.routers.connections as r_conn
+    from api import app
+    from core import TransactionManager
+
+    monkeypatch.setenv("DBNOTE_ALLOW_KEYFILE", "1")
+    db_file = tmp_path / "del_cleanup.db"
+    con = sqlite3.connect(db_file)
+    con.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+    con.commit()
+    con.close()
+
+    store = ConnectionStore(tmp_path)
+    store.save_connection(
+        ConnectionConfig(id="del_conn", name="DelSQLite", driver="sqlite", database_path=str(db_file))
+    )
+    cache_file = tmp_path / "schema_cache" / "del_conn.json"
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.write_text('{"connectionId": "del_conn"}', encoding="utf-8")
+
+    tx_mgr = TransactionManager()
+    monkeypatch.setattr(deps, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(deps, "_conn_store", store)
+    monkeypatch.setattr(deps, "_tx_manager", tx_mgr)
+    monkeypatch.setattr(r_conn, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(r_conn, "_conn_store", store)
+    monkeypatch.setattr(r_conn, "_tx_manager", tx_mgr)
+
+    asyncio.run(tx_mgr.begin(store.get_connection("del_conn")))
+    client = TestClient(app)
+    assert len(client.get("/api/connections/active").json()["sessions"]) == 1
+
+    res = client.delete("/api/connections/del_conn")
+    assert res.status_code == 200
+    assert client.get("/api/connections/active").json()["sessions"] == []
+    assert not cache_file.exists()

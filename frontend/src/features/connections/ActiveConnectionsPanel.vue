@@ -8,6 +8,7 @@ import { api, type ActiveConnectionsSnapshot, type ActiveSessionEntry, type Conn
 
 const emit = defineEmits<{
   (e: "disconnected", connectionId: string): void;
+  (e: "tx-rolled-back", connectionId: string): void;
 }>();
 
 const snapshot = ref<ActiveConnectionsSnapshot>({
@@ -35,8 +36,11 @@ async function refresh() {
 async function cancelSession(session: ActiveSessionEntry) {
   if (session.kind === "operation" && session.queryId) {
     await api.cancelQuery(session.queryId).catch(() => undefined);
+  } else if (session.kind === "transaction") {
+    await api.rollbackTx(session.connectionId).catch(() => undefined);
+    emit("tx-rolled-back", session.connectionId);
   } else {
-    await api.disconnectConnection(session.connectionId).catch(() => undefined);
+    await disconnectConnection(session.connectionId);
   }
   await refresh();
 }

@@ -31,6 +31,40 @@ export function buildSelectTemplate(db: string | undefined, tbl: string, driver:
   return `SELECT *\nFROM ${buildQualifiedTable(db, tbl, driver)}\nLIMIT 100;\n`;
 }
 
+export function buildSelectWhereTemplate(
+  db: string | undefined,
+  tbl: string,
+  driver: DriverKind,
+  cols: TableColumnInfo[],
+): string {
+  const fq = buildQualifiedTable(db, tbl, driver);
+  const firstCol = cols[0]?.name ?? "id";
+  return `SELECT *\nFROM ${fq}\nWHERE ${quoteIdent(firstCol, driver)} = :${firstCol}\nLIMIT 100;\n`;
+}
+
+export function buildDuplicateTableSql(
+  db: string | undefined,
+  tbl: string,
+  newName: string,
+  driver: DriverKind,
+  includeData: boolean,
+): string {
+  const oldFq = buildQualifiedTable(db, tbl, driver);
+  const newFq = buildQualifiedTable(db, newName, driver);
+  if (!includeData && (driver === "mariadb" || driver === "mysql")) {
+    return `CREATE TABLE ${newFq} LIKE ${oldFq};`;
+  }
+  if (driver === "clickhouse") {
+    return includeData
+      ? `CREATE TABLE ${newFq} AS ${oldFq};\nINSERT INTO ${newFq} SELECT * FROM ${oldFq};`
+      : `CREATE TABLE ${newFq} AS ${oldFq};`;
+  }
+  if (!includeData) {
+    return `CREATE TABLE ${newFq} AS SELECT * FROM ${oldFq} WHERE 1 = 0;`;
+  }
+  return `CREATE TABLE ${newFq} AS SELECT * FROM ${oldFq};`;
+}
+
 export function buildCountTemplate(db: string | undefined, tbl: string, driver: DriverKind): string {
   return `SELECT COUNT(*) AS total_rows\nFROM ${buildQualifiedTable(db, tbl, driver)};\n`;
 }
@@ -95,6 +129,9 @@ export function buildRenameTableSql(
   const oldFq = buildQualifiedTable(db, oldName, driver);
   const newTarget =
     driver === "sqlite" ? quoteIdent(newName, driver) : buildQualifiedTable(db, newName, driver);
+  if (driver === "clickhouse") {
+    return `RENAME TABLE ${oldFq} TO ${newTarget};`;
+  }
   return `ALTER TABLE ${oldFq} RENAME TO ${newTarget};`;
 }
 
@@ -118,4 +155,12 @@ export function buildDropColumnSql(
   driver: DriverKind,
 ): string {
   return `ALTER TABLE ${buildQualifiedTable(db, tbl, driver)} DROP COLUMN ${quoteIdent(col, driver)};`;
+}
+
+export function buildRedisDelCommand(key: string): string {
+  if (/[\r\n]/.test(key)) {
+    throw new Error("Redis key cannot contain newline characters.");
+  }
+  const escaped = key.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `DEL "${escaped}"`;
 }
