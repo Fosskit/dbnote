@@ -1125,6 +1125,7 @@ const dockCommonListeners = {
                 @commit-tx="commitManualTx"
                 @rollback-tx="rollbackManualTx"
                 @export-to-table="openExportRowsToTable($event)"
+                @clear-result="activeTab.result = null; activeTab.error = null"
               />
             </main>
               </div>
