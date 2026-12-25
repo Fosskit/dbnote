@@ -5,8 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/logo.png" />
     <title>DBNote</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem("dbnote.themeMode");
+          document.documentElement.setAttribute("data-theme-mode", mode === "light" ? "light" : "dark");
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme-mode", "dark");
+        }
+      })();
+    </script>
   </head>
-  <body class="bg-[#090d16] text-slate-100 antialiased">
+  <body class="antialiased">
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

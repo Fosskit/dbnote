@@ -32,6 +32,7 @@ const emit = defineEmits<{
   endDrag: [];
   dropZone: [zone: DockZone];
   closePanel: [panelId: PanelId];
+  cycleZone: [panelId: PanelId];
   resize: [size: number];
   registerRef: [kind: "explorer" | "notebooks" | "sql-files" | "active-connections" | "snapshots", el: unknown];
   openDrivers: [];
@@ -72,6 +73,7 @@ const snapshotsRef = ref<InstanceType<typeof SnapshotsSidebar> | null>(null);
     @end-drag="emit('endDrag')"
     @drop-zone="emit('dropZone', $event)"
     @close-panel="emit('closePanel', $event)"
+    @cycle-zone="emit('cycleZone', $event)"
     @resize="emit('resize', $event)"
   >
     <template #actions="{ panelId }">

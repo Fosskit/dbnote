@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { ArrowDown, ArrowUp, Check, Copy, Download, Expand, MessageSquareCode, RefreshCw, RotateCcw, Search, Sparkles, Square, WrapText } from "lucide-vue-next";
 import type { ConnectionConfig, QueryResult, TransactionStatus } from "../../lib/api";
 import AppIcon from "../../components/ui/AppIcon.vue";
@@ -46,6 +46,11 @@ const queryEditorRef = ref<InstanceType<typeof SqlCodeEditor> | null>(null);
 const resultFilter = ref("");
 const resultSortCol = ref<number | null>(null);
 const resultSortDir = ref<"asc" | "desc">("asc");
+const resultTableWrapRef = ref<HTMLElement | null>(null);
+const resultScrollTop = ref(0);
+const resultViewportHeight = ref(400);
+const RESULT_ROW_HEIGHT = 28;
+const RESULT_OVERSCAN = 20;
 const { getCached: getCachedSchema } = useSchemaCache();
 
 const activeDatabaseOptions = computed<SelectOption<string>[]>(() => {
@@ -79,6 +84,35 @@ const filteredResultRows = computed(() => {
   }
   return rows;
 });
+
+watch(
+  () => [props.tab.result, resultFilter.value] as const,
+  () => {
+    resultScrollTop.value = 0;
+    if (resultTableWrapRef.value) resultTableWrapRef.value.scrollTop = 0;
+  },
+);
+
+const virtualResult = computed(() => {
+  const rows = filteredResultRows.value;
+  const total = rows.length;
+  const start = Math.max(0, Math.floor(resultScrollTop.value / RESULT_ROW_HEIGHT) - RESULT_OVERSCAN);
+  const visibleCount = Math.ceil(resultViewportHeight.value / RESULT_ROW_HEIGHT) + RESULT_OVERSCAN * 2;
+  const end = Math.min(total, start + visibleCount);
+  return {
+    rows: rows.slice(start, end),
+    start,
+    topHeight: start * RESULT_ROW_HEIGHT,
+    bottomHeight: Math.max(0, (total - end) * RESULT_ROW_HEIGHT),
+  };
+});
+
+function onResultTableScroll(ev: Event) {
+  const el = ev.target as HTMLElement | null;
+  if (!el) return;
+  resultScrollTop.value = el.scrollTop;
+  if (el.clientHeight > 0) resultViewportHeight.value = el.clientHeight;
+}
 
 function toggleResultSort(colIdx: number) {
   if (resultSortCol.value === colIdx) {
@@ -128,7 +162,8 @@ function exportQueryResult(format: "csv" | "json") {
         <input
           v-if="tab.savedQueryId"
           :value="tab.title"
-          class="rounded-md border dbn-input px-2 py-1 text-xs font-medium w-36 focus:outline-none"
+          aria-label="Query title"
+          class="rounded-md border dbn-input px-2 py-1 text-xs font-medium w-36 focus:ring-1 focus:ring-[var(--dbn-accent)]"
           placeholder="Query title..."
           @input="emit('updateTitle', ($event.target as HTMLInputElement).value)"
           @blur="emit('persistTitle')"
@@ -177,7 +212,8 @@ function exportQueryResult(format: "csv" | "json") {
       <div class="flex items-center gap-1 flex-wrap">
         <button
           type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+          aria-label="Find and Replace"
+          class="w-7 h-7 flex items-center justify-center rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
           title="Find &amp; Replace (Ctrl+F)"
           @click="queryEditorRef?.openFind()"
         >
@@ -185,7 +221,8 @@ function exportQueryResult(format: "csv" | "json") {
         </button>
         <button
           type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+          aria-label="Toggle Comment"
+          class="w-7 h-7 flex items-center justify-center rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
           title="Toggle Comment (Ctrl+/)"
           @click="queryEditorRef?.toggleComment()"
         >
@@ -193,7 +230,8 @@ function exportQueryResult(format: "csv" | "json") {
         </button>
         <button
           type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+          aria-label="Duplicate Line"
+          class="w-7 h-7 flex items-center justify-center rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
           title="Duplicate Line (Ctrl+D)"
           @click="queryEditorRef?.duplicateLine()"
         >
@@ -201,7 +239,8 @@ function exportQueryResult(format: "csv" | "json") {
         </button>
         <button
           type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+          aria-label="Expand Smart Selection"
+          class="w-7 h-7 flex items-center justify-center rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
           title="Expand Smart Selection (Alt+Up)"
           @click="queryEditorRef?.expandSelection()"
         >
@@ -209,7 +248,8 @@ function exportQueryResult(format: "csv" | "json") {
         </button>
         <button
           type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+          aria-label="Select Statement"
+          class="w-7 h-7 flex items-center justify-center rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
           title="Select Statement (Ctrl+Shift+L)"
           @click="queryEditorRef?.selectStatement()"
         >
@@ -217,19 +257,20 @@ function exportQueryResult(format: "csv" | "json") {
         </button>
         <button
           type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
+          aria-label="Format SQL"
+          class="w-7 h-7 flex items-center justify-center rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
           title="Format SQL (Shift+Alt+F)"
           @click="queryEditorRef?.format()"
         >
           <Sparkles class="w-3.5 h-3.5" />
         </button>
 
-        <div class="w-px h-4 bg-white/10 mx-1" />
+        <div class="w-px h-4 dbn-divider mx-1" />
 
         <button
           type="button"
           class="px-2 py-1 rounded-md border dbn-border text-[11px]"
-          :class="activeTx?.inTransaction ? 'border-amber-500/60 text-amber-400 bg-amber-950/30' : ''"
+          :class="activeTx?.inTransaction ? 'dbn-alert-warning' : ''"
           @click="emit('toggleTx')"
         >
           Tx: {{ activeTx?.inTransaction ? `Manual (${activeTx.pendingStatements})` : "Auto" }}
@@ -344,9 +385,9 @@ function exportQueryResult(format: "csv" | "json") {
               </button>
             </div>
           </div>
-          <div class="overflow-auto">
+          <div ref="resultTableWrapRef" class="overflow-auto max-h-[45vh]" @scroll.passive="onResultTableScroll">
             <table v-if="tab.result.columns.length > 0" class="w-full text-xs border-collapse">
-              <thead class="sticky top-0 dbn-elevated border-b dbn-border">
+              <thead class="sticky top-0 dbn-elevated border-b dbn-border z-10">
                 <tr>
                   <th
                     v-for="(col, cIdx) in tab.result.columns"
@@ -363,10 +404,16 @@ function exportQueryResult(format: "csv" | "json") {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(row, idx) in filteredResultRows" :key="idx" class="border-b dbn-border">
+                <tr v-if="virtualResult.topHeight > 0" aria-hidden="true">
+                  <td :colspan="tab.result.columns.length" :style="{ height: `${virtualResult.topHeight}px`, padding: 0, border: 0 }" />
+                </tr>
+                <tr v-for="(row, idx) in virtualResult.rows" :key="virtualResult.start + idx" class="h-7 border-b dbn-border">
                   <td v-for="(cell, cIdx) in row" :key="cIdx" class="px-3 py-1 font-mono border-r dbn-border">
                     {{ cell === null || cell === undefined ? "NULL" : cell }}
                   </td>
+                </tr>
+                <tr v-if="virtualResult.bottomHeight > 0" aria-hidden="true">
+                  <td :colspan="tab.result.columns.length" :style="{ height: `${virtualResult.bottomHeight}px`, padding: 0, border: 0 }" />
                 </tr>
               </tbody>
             </table>

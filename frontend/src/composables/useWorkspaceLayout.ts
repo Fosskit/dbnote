@@ -1,4 +1,4 @@
-import { reactive, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 
 export type PanelId = "explorer" | "queries" | "notebooks" | "sql-files" | "active-connections" | "snapshots";
 export type DockZone = "left" | "inner-left" | "inner-right" | "right" | "inner-bottom" | "bottom";
@@ -67,6 +67,25 @@ function loadInitialSizes(): Record<DockZone, number> {
 const panels = reactive<PanelPlacement[]>(loadInitialPanels());
 const zoneSizes = reactive<Record<DockZone, number>>(loadInitialSizes());
 const draggingPanelId = ref<PanelId | null>(null);
+const viewportWidth = ref(typeof window !== "undefined" ? window.innerWidth : 1280);
+const viewportHeight = ref(typeof window !== "undefined" ? window.innerHeight : 800);
+
+if (typeof window !== "undefined") {
+  window.addEventListener("resize", () => {
+    viewportWidth.value = window.innerWidth;
+    viewportHeight.value = window.innerHeight;
+  });
+  if (!localStorage.getItem(STORAGE_KEY) && viewportWidth.value < 1024) {
+    for (const p of panels) {
+      if (p.id === "notebooks" || p.id === "sql-files") {
+        p.visible = false;
+      }
+    }
+  }
+}
+
+const isCompactViewport = computed(() => viewportWidth.value < 1024);
+const ZONE_ORDER: DockZone[] = ["left", "inner-left", "right", "inner-right", "bottom", "inner-bottom"];
 
 watch(
   panels,
@@ -95,7 +114,16 @@ export function useWorkspaceLayout() {
 
   function togglePanel(id: PanelId): void {
     const target = panels.find((p) => p.id === id);
-    if (target) target.visible = !target.visible;
+    if (!target) return;
+    const nextVisible = !target.visible;
+    if (nextVisible && viewportWidth.value < 768 && target.zone !== "bottom" && target.zone !== "inner-bottom") {
+      for (const p of panels) {
+        if (p.id !== id && p.zone !== "bottom" && p.zone !== "inner-bottom") {
+          p.visible = false;
+        }
+      }
+    }
+    target.visible = nextVisible;
   }
 
   function movePanelToZone(id: PanelId, zone: DockZone): void {
@@ -105,6 +133,27 @@ export function useWorkspaceLayout() {
       target.visible = true;
     }
     draggingPanelId.value = null;
+  }
+
+  function movePanelToNextZone(id: PanelId): void {
+    const target = panels.find((p) => p.id === id);
+    if (!target) return;
+    const idx = ZONE_ORDER.indexOf(target.zone);
+    const nextZone = ZONE_ORDER[(idx + 1) % ZONE_ORDER.length];
+    target.zone = nextZone;
+    target.visible = true;
+  }
+
+  function effectiveZoneSize(zone: DockZone): number {
+    const base = zoneSizes[zone];
+    const isHorizontal = zone === "bottom" || zone === "inner-bottom";
+    if (isHorizontal) {
+      const maxH = Math.max(120, Math.floor(viewportHeight.value * 0.35));
+      return Math.min(base, maxH);
+    }
+    const ratio = viewportWidth.value < 768 ? 0.78 : viewportWidth.value < 1024 ? 0.32 : 0.42;
+    const maxW = Math.max(160, Math.floor(viewportWidth.value * ratio));
+    return Math.min(base, maxW);
   }
 
   function startDrag(id: PanelId): void {
@@ -147,10 +196,14 @@ export function useWorkspaceLayout() {
     panels,
     zoneSizes,
     draggingPanelId,
+    viewportWidth,
+    isCompactViewport,
     panelsInZone,
     isPanelVisible,
     togglePanel,
     movePanelToZone,
+    movePanelToNextZone,
+    effectiveZoneSize,
     setZoneSize,
     startDrag,
     endDrag,

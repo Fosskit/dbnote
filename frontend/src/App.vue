@@ -48,6 +48,8 @@ const {
   isPanelVisible,
   togglePanel,
   movePanelToZone,
+  movePanelToNextZone,
+  effectiveZoneSize,
   setZoneSize,
   startDrag,
   endDrag,
@@ -110,15 +112,27 @@ function loadPersistedTabs(): OpenTab[] {
 const tabs = ref<OpenTab[]>(loadPersistedTabs());
 const activeTabId = ref<string | null>(localStorage.getItem(ACTIVE_TAB_KEY) || (tabs.value[0]?.id ?? null));
 
-const serializedTabsJson = computed(() => JSON.stringify(serializeTabsForWorkspace()));
+let tabsStorageTimer: ReturnType<typeof setTimeout> | null = null;
 
-watch(serializedTabsJson, (json) => {
+function persistTabsToLocalStorage() {
   try {
-    localStorage.setItem(OPEN_TABS_KEY, json);
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(serializeTabsForWorkspace()));
   } catch {
     // ignore storage quota errors
   }
-});
+}
+
+watch(
+  tabs,
+  () => {
+    if (tabsStorageTimer) clearTimeout(tabsStorageTimer);
+    tabsStorageTimer = setTimeout(() => {
+      tabsStorageTimer = null;
+      persistTabsToLocalStorage();
+    }, 500);
+  },
+  { deep: true },
+);
 
 const tabStripRef = ref<HTMLElement | null>(null);
 const tabElRefs = new Map<string, HTMLElement>();
@@ -143,7 +157,8 @@ watch(activeTabId, async (id) => {
   else localStorage.removeItem(ACTIVE_TAB_KEY);
   if (id) {
     await nextTick();
-    tabElRefs.get(id)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    const reducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    tabElRefs.get(id)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
   }
 });
 
@@ -732,6 +747,11 @@ function scheduleWorkspaceSave() {
 }
 
 function flushWorkspaceSave() {
+  if (tabsStorageTimer) {
+    clearTimeout(tabsStorageTimer);
+    tabsStorageTimer = null;
+    persistTabsToLocalStorage();
+  }
   if (!workspaceHydrated) return;
   if (workspaceSaveTimer) {
     clearTimeout(workspaceSaveTimer);
@@ -750,7 +770,7 @@ function flushWorkspaceSave() {
 }
 
 watch(
-  [serializedTabsJson, activeTabId, activeConnectionId, panels, zoneSizes, themeMode, grayScale, accentColor, iconTheme, radiusPreset, khmerFont, generalFont, consoleFont],
+  [tabs, activeTabId, activeConnectionId, panels, zoneSizes, themeMode, grayScale, accentColor, iconTheme, radiusPreset, khmerFont, generalFont, consoleFont],
   () => {
     scheduleWorkspaceSave();
   },
@@ -802,6 +822,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   flushWorkspaceSave();
+  window.removeEventListener("pywebviewready", detectDesktopControls);
   window.removeEventListener("beforeunload", flushWorkspaceSave);
   window.removeEventListener("keydown", handleGlobalShortcut, true);
 });
@@ -823,6 +844,7 @@ const dockCommonListeners = {
   endDrag,
   dropZone: (z: Parameters<typeof movePanelToZone>[1]) => movePanelToZone(draggingPanelId.value!, z),
   closePanel: togglePanel,
+  cycleZone: movePanelToNextZone,
   registerRef: registerSidebarRef,
   openDrivers: () => { driversDialogOpen.value = true; },
   importExcel: (ev?: { connectionId?: string; database?: string }) => openExcelImport(ev?.connectionId, ev?.database),
@@ -855,8 +877,8 @@ const dockCommonListeners = {
     >
       <div class="flex items-center gap-2 pointer-events-none">
         <img src="/logo.png" alt="DBNote" class="w-5 h-5 rounded object-contain" />
-        <span class="text-xs font-semibold tracking-tight">DBNote</span>
-        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded dbn-elevated border dbn-border dbn-muted">
+        <h1 class="text-xs font-semibold tracking-tight">DBNote</h1>
+        <span class="text-[11px] font-mono px-1.5 py-0.5 rounded dbn-elevated border dbn-border dbn-muted">
           v{{ systemInfo?.version || "0.2.0-beta.4" }}
         </span>
       </div>
@@ -864,7 +886,8 @@ const dockCommonListeners = {
       <div v-if="hasDesktopControls" class="flex items-center h-full">
         <button
           type="button"
-          class="h-full w-11 flex items-center justify-center dbn-muted hover:opacity-100 hover:bg-white/10 transition-colors"
+          aria-label="Minimize"
+          class="h-full w-11 flex items-center justify-center dbn-muted hover:opacity-100 dbn-hover transition-colors"
           title="Minimize"
           @click.stop="windowMinimize"
           @dblclick.stop
@@ -873,7 +896,8 @@ const dockCommonListeners = {
         </button>
         <button
           type="button"
-          class="h-full w-11 flex items-center justify-center dbn-muted hover:opacity-100 hover:bg-white/10 transition-colors"
+          :aria-label="isMaximized ? 'Restore' : 'Maximize'"
+          class="h-full w-11 flex items-center justify-center dbn-muted hover:opacity-100 dbn-hover transition-colors"
           :title="isMaximized ? 'Restore' : 'Maximize'"
           @click.stop="windowToggleMaximize"
           @dblclick.stop
@@ -883,6 +907,7 @@ const dockCommonListeners = {
         </button>
         <button
           type="button"
+          aria-label="Close"
           class="h-full w-11 flex items-center justify-center dbn-muted hover:bg-rose-600 hover:text-white transition-colors"
           title="Close"
           @click.stop="windowClose"
@@ -896,12 +921,14 @@ const dockCommonListeners = {
     <!-- Main Dockable Workbench -->
     <div class="flex flex-1 min-h-0 overflow-hidden">
       <!-- Far-Left Activity Rail (Pure Panel Toggles) -->
-      <nav class="w-11 flex-shrink-0 border-r dbn-border dbn-rail flex flex-col items-center justify-between py-2.5">
+      <nav aria-label="Workspace panels" class="w-11 flex-shrink-0 border-r dbn-border dbn-rail flex flex-col items-center justify-between py-2.5">
         <div class="flex flex-col items-center gap-2">
           <button
             v-for="item in railPanels"
             :key="item.id"
             type="button"
+            :aria-label="item.title"
+            :aria-pressed="isPanelVisible(item.id)"
             class="w-8 h-8 rounded-md flex items-center justify-center transition-all"
             :class="
               isPanelVisible(item.id)
@@ -918,6 +945,7 @@ const dockCommonListeners = {
         <div class="flex flex-col items-center gap-2">
           <button
             type="button"
+            aria-label="Tools & Automation Hub"
             class="w-8 h-8 rounded-md flex items-center justify-center dbn-muted hover:opacity-90"
             title="Tools &amp; Automation Hub"
             @click="toolsPopupOpen = true"
@@ -926,6 +954,7 @@ const dockCommonListeners = {
           </button>
           <button
             type="button"
+            aria-label="Appearance & Icon Themes"
             class="w-8 h-8 rounded-md flex items-center justify-center text-violet-400 opacity-80 hover:opacity-100"
             title="Appearance & Icon Themes"
             @click="appearanceDialogOpen = true"
@@ -934,6 +963,7 @@ const dockCommonListeners = {
           </button>
           <button
             type="button"
+            aria-label="Driver Manager"
             class="w-8 h-8 rounded-md flex items-center justify-center text-teal-400 opacity-80 hover:opacity-100"
             title="Driver Manager"
             @click="driversDialogOpen = true"
@@ -950,7 +980,7 @@ const dockCommonListeners = {
           <DockPanelContent
             zone="left"
             :panels="panelsInZone('left')"
-            :size="zoneSizes.left"
+            :size="effectiveZoneSize('left')"
             v-bind="dockCommonProps"
             v-on="dockCommonListeners"
             @resize="setZoneSize('left', $event)"
@@ -960,7 +990,7 @@ const dockCommonListeners = {
           <DockPanelContent
             zone="inner-left"
             :panels="panelsInZone('inner-left')"
-            :size="zoneSizes['inner-left']"
+            :size="effectiveZoneSize('inner-left')"
             v-bind="dockCommonProps"
             v-on="dockCommonListeners"
             @resize="setZoneSize('inner-left', $event)"
@@ -974,6 +1004,8 @@ const dockCommonListeners = {
             <div
               v-if="tabs.length > 0"
               ref="tabStripRef"
+              role="tablist"
+              aria-label="Open workspace tabs"
               class="h-9 border-b dbn-border dbn-panel px-1.5 flex items-center gap-1 overflow-x-auto overflow-y-hidden flex-shrink-0 dbn-no-scrollbar"
               @wheel.prevent="handleTabStripWheel"
             >
@@ -981,20 +1013,31 @@ const dockCommonListeners = {
                 v-for="tab in tabs"
                 :key="tab.id"
                 :ref="(el) => setTabElRef(tab.id, el)"
-                role="button"
-                class="h-7 flex items-center gap-1.5 px-2.5 rounded text-xs flex-shrink-0 border whitespace-nowrap select-none transition-colors"
+                class="h-7 flex items-center rounded text-xs flex-shrink-0 border whitespace-nowrap select-none transition-colors"
                 :class="
                   activeTab?.id === tab.id
                     ? 'dbn-elevated dbn-accent-active font-medium'
-                    : 'border-transparent dbn-muted hover:opacity-95 hover:bg-black/5 dark:hover:bg-white/5'
+                    : 'border-transparent dbn-muted hover:opacity-95 dbn-hover-subtle'
                 "
-                @click="activeTabId = tab.id"
               >
-                <AppIcon v-if="tab.kind === 'table'" name="table" size-class="w-3.5 h-3.5 text-emerald-400" />
-                <AppIcon v-else-if="tab.kind === 'notebook-page'" name="notebook" size-class="w-3.5 h-3.5 text-indigo-400" />
-                <AppIcon v-else name="query" size-class="w-3.5 h-3.5 text-cyan-400" />
-                <span>{{ tab.title }}</span>
-                <button type="button" class="hover:text-rose-400 ml-1" @click.stop="closeTab(tab.id)">
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="activeTab?.id === tab.id"
+                  class="flex items-center gap-1.5 pl-2.5 pr-1 h-full"
+                  @click="activeTabId = tab.id"
+                >
+                  <AppIcon v-if="tab.kind === 'table'" name="table" size-class="w-3.5 h-3.5 text-emerald-400" />
+                  <AppIcon v-else-if="tab.kind === 'notebook-page'" name="notebook" size-class="w-3.5 h-3.5 text-indigo-400" />
+                  <AppIcon v-else name="query" size-class="w-3.5 h-3.5 text-cyan-400" />
+                  <span>{{ tab.title }}</span>
+                </button>
+                <button
+                  type="button"
+                  :aria-label="`Close ${tab.title}`"
+                  class="w-6 h-6 flex items-center justify-center rounded hover:text-rose-400 dbn-hover mr-0.5"
+                  @click.stop="closeTab(tab.id)"
+                >
                   <X class="w-3 h-3" />
                 </button>
               </div>
@@ -1092,7 +1135,7 @@ const dockCommonListeners = {
               zone="inner-bottom"
               orientation="horizontal"
               :panels="panelsInZone('inner-bottom')"
-              :size="zoneSizes['inner-bottom']"
+              :size="effectiveZoneSize('inner-bottom')"
               v-bind="dockCommonProps"
               v-on="dockCommonListeners"
               @resize="setZoneSize('inner-bottom', $event)"
@@ -1103,7 +1146,7 @@ const dockCommonListeners = {
           <DockPanelContent
             zone="inner-right"
             :panels="panelsInZone('inner-right')"
-            :size="zoneSizes['inner-right']"
+            :size="effectiveZoneSize('inner-right')"
             v-bind="dockCommonProps"
             v-on="dockCommonListeners"
             @resize="setZoneSize('inner-right', $event)"
@@ -1113,7 +1156,7 @@ const dockCommonListeners = {
           <DockPanelContent
             zone="right"
             :panels="panelsInZone('right')"
-            :size="zoneSizes.right"
+            :size="effectiveZoneSize('right')"
             v-bind="dockCommonProps"
             v-on="dockCommonListeners"
             @resize="setZoneSize('right', $event)"
@@ -1125,7 +1168,7 @@ const dockCommonListeners = {
           zone="bottom"
           orientation="horizontal"
           :panels="panelsInZone('bottom')"
-          :size="zoneSizes.bottom"
+          :size="effectiveZoneSize('bottom')"
           v-bind="dockCommonProps"
           v-on="dockCommonListeners"
           @resize="setZoneSize('bottom', $event)"
@@ -1163,7 +1206,7 @@ const dockCommonListeners = {
       <div class="flex items-center gap-2 flex-shrink-0">
         <button
           type="button"
-          class="px-2 py-0.5 rounded hover:bg-white/5 inline-flex items-center gap-1 transition-colors"
+          class="px-2 py-0.5 rounded dbn-hover-subtle inline-flex items-center gap-1 transition-colors"
           :class="runningJobsCount > 0 ? 'text-sky-400 font-medium' : ''"
           title="Toggle Floating Progress Panel"
           @click="floatingProgressOpen = !floatingProgressOpen"
@@ -1181,7 +1224,7 @@ const dockCommonListeners = {
           <span>DBNote v{{ systemInfo?.version || "0.2.0-beta.4" }}</span>
           <span
             v-if="availableUpdate?.updateAvailable"
-            class="px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-400 text-[10px] font-sans font-medium"
+            class="px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-400 text-[11px] font-sans font-medium"
           >
             Update v{{ availableUpdate.latestVersion }}
           </span>

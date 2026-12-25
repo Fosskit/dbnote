@@ -270,13 +270,13 @@ if (props.block.snapshot) {
             <Camera class="w-3 h-3" /> Snapshot JSON
           </button>
         </template>
-        <button type="button" class="p-1 hover:text-zinc-100 disabled:opacity-30" :disabled="index === 0" @click="emit('move', -1)">
+        <button type="button" aria-label="Move block up" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)] disabled:opacity-30" :disabled="index === 0" @click="emit('move', -1)">
           <ArrowUp class="w-3.5 h-3.5" />
         </button>
-        <button type="button" class="p-1 hover:text-zinc-100 disabled:opacity-30" :disabled="index >= totalBlocks - 1" @click="emit('move', 1)">
+        <button type="button" aria-label="Move block down" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)] disabled:opacity-30" :disabled="index >= totalBlocks - 1" @click="emit('move', 1)">
           <ArrowDown class="w-3.5 h-3.5" />
         </button>
-        <button type="button" class="p-1 text-zinc-400 hover:text-red-400" @click="emit('delete')">
+        <button type="button" aria-label="Delete block" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-red-400" @click="emit('delete')">
           <Trash2 class="w-3.5 h-3.5" />
         </button>
       </div>
@@ -299,7 +299,7 @@ if (props.block.snapshot) {
         v-else
         v-model="block.notes"
         rows="3"
-        class="w-full rounded border dbn-input p-2.5 text-xs focus:outline-none"
+        class="w-full rounded border dbn-input p-2.5 text-xs focus:ring-1 focus:ring-[var(--dbn-accent)]"
         placeholder="Step notes..."
         @blur="emit('save')"
       />
@@ -376,11 +376,11 @@ if (props.block.snapshot) {
         <div v-if="totalRows > 0" class="flex items-center justify-between px-2.5 py-1.5 dbn-elevated border-t dbn-border dbn-muted">
           <span>{{ totalRows }} rows</span>
           <div class="flex items-center gap-1.5">
-            <button type="button" class="p-0.5 rounded border dbn-border disabled:opacity-40" :disabled="pageIndex <= 0" @click="changePage(pageIndex - 1)">
+            <button type="button" aria-label="Previous page" class="w-6 h-6 flex items-center justify-center rounded border dbn-border dbn-hover disabled:opacity-40" :disabled="pageIndex <= 0" @click="changePage(pageIndex - 1)">
               <ChevronLeft class="w-3.5 h-3.5" />
             </button>
             <span>{{ pageIndex + 1 }} / {{ totalPages }}</span>
-            <button type="button" class="p-0.5 rounded border dbn-border disabled:opacity-40" :disabled="pageIndex + 1 >= totalPages" @click="changePage(pageIndex + 1)">
+            <button type="button" aria-label="Next page" class="w-6 h-6 flex items-center justify-center rounded border dbn-border dbn-hover disabled:opacity-40" :disabled="pageIndex + 1 >= totalPages" @click="changePage(pageIndex + 1)">
               <ChevronRight class="w-3.5 h-3.5" />
             </button>
           </div>

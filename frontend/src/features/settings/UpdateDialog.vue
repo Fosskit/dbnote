@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ArrowUpCircle, CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, X } from "lucide-vue-next";
+import AppModal from "@/components/ui/AppModal.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import { api, type SystemVersionInfo, type UpdateCheckResult } from "@/lib/api";
 
@@ -97,18 +98,14 @@ watch(
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-    @mousedown.self="emit('close')"
-  >
+  <AppModal :open="open" aria-label="DBNote updates and info" @close="emit('close')">
     <div class="w-full max-w-lg rounded-xl border dbn-border dbn-panel shadow-2xl overflow-hidden text-xs">
       <header class="px-4 py-3 border-b dbn-border dbn-elevated flex items-center justify-between">
         <div class="flex items-center gap-2 font-semibold text-sm">
           <ArrowUpCircle class="w-4 h-4 text-sky-400" />
           <span>DBNote Updates &amp; Info</span>
         </div>
-        <button type="button" class="p-1 rounded dbn-muted hover:opacity-100" @click="emit('close')">
+        <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('close')">
           <X class="w-4 h-4" />
         </button>
       </header>
@@ -206,5 +203,5 @@ watch(
         </div>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>

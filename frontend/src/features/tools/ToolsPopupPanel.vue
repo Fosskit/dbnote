@@ -22,6 +22,7 @@ import {
   Zap,
 } from "lucide-vue-next";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
+import AppModal from "@/components/ui/AppModal.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import BackupDumpBuilder, { type BackupDumpConfig } from "@/features/tools/BackupDumpBuilder.vue";
 import SchedulePicker from "@/features/tools/SchedulePicker.vue";
@@ -758,11 +759,7 @@ function taskTitle(taskId: string): string {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-    @mousedown.self="emit('close')"
-  >
+  <AppModal :open="open" aria-label="Tools and automation hub" @close="emit('close')">
     <div class="w-full max-w-6xl h-[86vh] rounded-xl border dbn-border dbn-panel shadow-2xl flex flex-col overflow-hidden text-xs">
       <!-- Top Header -->
       <header class="px-4 py-2.5 border-b dbn-border dbn-elevated flex items-center justify-between flex-shrink-0">
@@ -1196,5 +1193,5 @@ function taskTitle(taskId: string): string {
         </div>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>

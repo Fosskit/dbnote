@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { CheckCircle2, Download, FolderPlus, Lock, PlugZap, Shield, X } from "lucide-vue-next";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
+import AppModal from "@/components/ui/AppModal.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import {
   api,
@@ -293,11 +294,11 @@ async function handleSave() {
 </script>
 
 <template>
-  <div v-if="open" class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+  <AppModal :open="open" aria-label="Connection configuration" @close="emit('update:open', false)">
     <div class="w-full max-w-xl max-h-[90vh] flex flex-col rounded-lg border dbn-elevated shadow-xl">
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border flex-shrink-0">
         <h2 class="text-sm font-semibold">{{ editing ? "Edit Connection" : "New Connection" }}</h2>
-        <button type="button" class="dbn-muted hover:opacity-80" @click="emit('update:open', false)">
+        <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('update:open', false)">
           <X class="w-4 h-4" />
         </button>
       </div>
@@ -555,5 +556,5 @@ async function handleSave() {
         </div>
       </form>
     </div>
-  </div>
+  </AppModal>
 </template>

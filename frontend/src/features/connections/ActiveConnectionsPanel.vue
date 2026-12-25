@@ -72,7 +72,7 @@ defineExpose({ refresh });
         <span class="font-medium truncate">
           {{ snapshot.sessions.length }} active session{{ snapshot.sessions.length === 1 ? "" : "s" }}
         </span>
-        <span class="text-[10px] dbn-muted">
+        <span class="text-xs dbn-muted">
           (Max {{ snapshot.maxConcurrentPerConnection }} concurrent / server)
         </span>
       </div>
@@ -101,7 +101,7 @@ defineExpose({ refresh });
           <AppIcon name="server" size-class="w-3.5 h-3.5 text-sky-400" />
           <div class="min-w-0">
             <div class="font-medium truncate">{{ conn.connectionName }}</div>
-            <div class="text-[10px] dbn-muted flex items-center gap-1.5">
+            <div class="text-[11px] dbn-muted flex items-center gap-1.5">
               <span>{{ conn.driver }}</span>
               <span>·</span>
               <span>{{ conn.activeCount }} / {{ conn.maxConcurrent }} slots</span>
@@ -110,7 +110,7 @@ defineExpose({ refresh });
           </div>
           <button
             type="button"
-            class="px-2 py-0.5 rounded border dbn-alert-error hover:opacity-90 text-[10px] inline-flex items-center gap-1"
+            class="px-2 py-0.5 rounded border dbn-alert-error hover:opacity-90 text-[11px] inline-flex items-center gap-1"
             title="Cancel running queries &amp; rollback open transaction"
             @click="disconnectConnection(conn.connectionId)"
           >
@@ -122,7 +122,7 @@ defineExpose({ refresh });
       <!-- Active Sessions Table -->
       <div v-if="snapshot.sessions.length > 0" class="rounded border dbn-border overflow-hidden">
         <table class="w-full text-left border-collapse">
-          <thead class="dbn-elevated border-b dbn-border text-[10px] dbn-muted uppercase">
+          <thead class="dbn-elevated border-b dbn-border text-[11px] dbn-muted uppercase">
             <tr>
               <th class="px-2.5 py-1.5">Connection</th>
               <th class="px-2.5 py-1.5">Database</th>
@@ -139,7 +139,7 @@ defineExpose({ refresh });
             >
               <td class="px-2.5 py-1.5">
                 <div class="font-medium">{{ sess.connectionName }}</div>
-                <div class="text-[10px] dbn-muted font-mono truncate max-w-[180px]">
+                <div class="text-[11px] dbn-muted font-mono truncate max-w-[180px]">
                   {{ sess.host || sess.driver }}
                 </div>
               </td>
@@ -148,7 +148,7 @@ defineExpose({ refresh });
               </td>
               <td class="px-2.5 py-1.5">
                 <span
-                  class="px-1.5 py-0.5 rounded text-[10px] font-medium inline-flex items-center gap-1"
+                  class="px-1.5 py-0.5 rounded text-[11px] font-medium inline-flex items-center gap-1"
                   :class="
                     sess.status === 'running'
                       ? 'dbn-alert-success'
@@ -165,7 +165,7 @@ defineExpose({ refresh });
                 <button
                   v-if="sess.kind === 'operation' && sess.queryId"
                   type="button"
-                  class="px-2 py-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-[10px] inline-flex items-center gap-1"
+                  class="px-2 py-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-[11px] inline-flex items-center gap-1"
                   @click="cancelSession(sess)"
                 >
                   <Square class="w-2.5 h-2.5 fill-current" /> Cancel
@@ -173,12 +173,12 @@ defineExpose({ refresh });
                 <button
                   v-else-if="sess.kind === 'transaction'"
                   type="button"
-                  class="px-2 py-0.5 rounded border dbn-alert-warning hover:opacity-90 text-[10px] inline-flex items-center gap-1"
+                  class="px-2 py-0.5 rounded border dbn-alert-warning hover:opacity-90 text-[11px] inline-flex items-center gap-1"
                   @click="cancelSession(sess)"
                 >
                   <ShieldAlert class="w-2.5 h-2.5" /> Rollback &amp; Close
                 </button>
-                <span v-else class="text-[10px] dbn-muted">Active</span>
+                <span v-else class="text-[11px] dbn-muted">Active</span>
               </td>
             </tr>
           </tbody>

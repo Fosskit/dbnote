@@ -209,7 +209,42 @@ const khmerFont = ref<string>(localStorage.getItem(KHMER_FONT_KEY) || KHMER_FONT
 const generalFont = ref<string>(localStorage.getItem(GENERAL_FONT_KEY) || GENERAL_FONT_OPTIONS[0].value);
 const consoleFont = ref<string>(localStorage.getItem(CONSOLE_FONT_KEY) || CONSOLE_FONT_OPTIONS[0].value);
 
+const loadedFontKeys = new Set<string>();
+
+function loadSelectedFonts() {
+  const selections = `${generalFont.value} ${khmerFont.value} ${consoleFont.value}`;
+  const loadOnce = (key: string, loader: () => Promise<unknown>) => {
+    if (loadedFontKeys.has(key)) return;
+    loadedFontKeys.add(key);
+    void loader().catch(() => undefined);
+  };
+
+  if (selections.includes("Roboto")) {
+    loadOnce("roboto", () => Promise.all([import("@fontsource/roboto/400.css"), import("@fontsource/roboto/500.css")]));
+  }
+  if (selections.includes('"Noto Sans"')) {
+    loadOnce("noto-sans", () => Promise.all([import("@fontsource/noto-sans/400.css"), import("@fontsource/noto-sans/600.css")]));
+  }
+  if (selections.includes("Noto Sans Khmer")) {
+    loadOnce("noto-sans-khmer", () =>
+      Promise.all([import("@fontsource/noto-sans-khmer/400.css"), import("@fontsource/noto-sans-khmer/600.css")]),
+    );
+  }
+  if (selections.includes("Kantumruy Pro")) {
+    loadOnce("kantumruy-pro", () =>
+      Promise.all([import("@fontsource/kantumruy-pro/400.css"), import("@fontsource/kantumruy-pro/600.css")]),
+    );
+  }
+  if (selections.includes("Fira Code")) {
+    loadOnce("fira-code", () => import("@fontsource/fira-code/400.css"));
+  }
+  if (selections.includes("Source Code Pro")) {
+    loadOnce("source-code-pro", () => import("@fontsource/source-code-pro/400.css"));
+  }
+}
+
 function applyTheme() {
+  loadSelectedFonts();
   const root = document.documentElement;
   const palette = GRAY_PALETTES[grayScale.value]?.[themeMode.value] ?? GRAY_PALETTES.zinc.dark;
   const accent = ACCENT_COLORS.find((a) => a.id === accentColor.value) ?? ACCENT_COLORS[0];

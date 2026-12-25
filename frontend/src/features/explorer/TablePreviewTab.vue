@@ -429,8 +429,8 @@ onMounted(() => {
     </div>
 
     <!-- WHERE / ORDER BY Bar -->
-    <div v-if="viewTab === 'data'" class="flex items-center gap-2 px-3 py-1.5 border-b dbn-border dbn-panel">
-      <div class="flex items-center gap-1.5 flex-1">
+    <div v-if="viewTab === 'data'" class="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b dbn-border dbn-panel">
+      <div class="flex items-center gap-1.5 flex-1 min-w-[180px]">
         <span class="font-mono text-[11px] dbn-muted">WHERE</span>
         <input
           v-model="whereClause"
@@ -439,7 +439,7 @@ onMounted(() => {
           @keydown.enter.prevent="pageIndex = 0; loadData()"
         />
       </div>
-      <div class="flex items-center gap-1.5 w-64">
+      <div class="flex items-center gap-1.5 w-full md:w-64">
         <span class="font-mono text-[11px] dbn-muted">ORDER BY</span>
         <input
           v-model="orderBy"
@@ -458,7 +458,7 @@ onMounted(() => {
       class="flex items-center justify-between gap-2 border-b dbn-alert-error px-3 py-1.5 flex-shrink-0"
     >
       <span class="truncate">{{ error }}</span>
-      <button type="button" class="p-0.5 opacity-75 hover:opacity-100" @click="error = null">
+      <button type="button" aria-label="Dismiss error" class="w-6 h-6 flex items-center justify-center rounded dbn-hover opacity-75 hover:opacity-100" @click="error = null">
         <X class="w-3.5 h-3.5" />
       </button>
     </div>
@@ -467,7 +467,7 @@ onMounted(() => {
       class="flex items-center justify-between gap-2 border-b dbn-alert-success px-3 py-1.5 flex-shrink-0"
     >
       <span class="truncate">{{ statusMessage }}</span>
-      <button type="button" class="p-0.5 opacity-75 hover:opacity-100" @click="statusMessage = null">
+      <button type="button" aria-label="Dismiss status message" class="w-6 h-6 flex items-center justify-center rounded dbn-hover opacity-75 hover:opacity-100" @click="statusMessage = null">
         <X class="w-3.5 h-3.5" />
       </button>
     </div>

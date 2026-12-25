@@ -25,23 +25,24 @@ const emit = defineEmits<{
 
 <template>
   <template v-if="panelId === 'explorer'">
-    <button type="button" class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors" title="Import Excel" @click.stop="emit('import-excel')">
+    <button type="button" aria-label="Import Excel" class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors" title="Import Excel" @click.stop="emit('import-excel')">
       <FileSpreadsheet class="w-3.5 h-3.5 text-emerald-400" />
     </button>
-    <button type="button" class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors" title="Driver Manager" @click.stop="emit('open-drivers')">
+    <button type="button" aria-label="Driver Manager" class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors" title="Driver Manager" @click.stop="emit('open-drivers')">
       <AppIcon name="drivers" size-class="w-3.5 h-3.5" />
     </button>
-    <button type="button" class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors" title="New Connection Group" @click.stop="emit('new-group')">
+    <button type="button" aria-label="New Connection Group" class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors" title="New Connection Group" @click.stop="emit('new-group')">
       <AppIcon name="folder-plus" size-class="w-3.5 h-3.5" />
     </button>
-    <button type="button" class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors" title="New Connection" @click.stop="emit('new-connection')">
+    <button type="button" aria-label="New Connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors" title="New Connection" @click.stop="emit('new-connection')">
       <AppIcon name="plus" size-class="w-3.5 h-3.5" />
     </button>
   </template>
   <button
     v-else-if="panelId === 'queries'"
     type="button"
-    class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors"
+    aria-label="New Query"
+    class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors"
     title="New Query"
     @click.stop="emit('new-query')"
   >
@@ -50,30 +51,32 @@ const emit = defineEmits<{
   <button
     v-else-if="panelId === 'notebooks'"
     type="button"
-    class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors"
+    aria-label="New Notebook"
+    class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors"
     title="New Notebook"
     @click.stop="emit('new-notebook')"
   >
     <AppIcon name="folder-plus" size-class="w-3.5 h-3.5" />
   </button>
   <template v-else-if="panelId === 'sql-files'">
-    <button type="button" class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors" title="Attach Folder" @click.stop="emit('attach-folder')">
+    <button type="button" aria-label="Attach Folder" class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors" title="Attach Folder" @click.stop="emit('attach-folder')">
       <AppIcon name="link" size-class="w-3.5 h-3.5" />
     </button>
-    <button type="button" class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors" title="New Folder" @click.stop="emit('new-sql-folder')">
+    <button type="button" aria-label="New Folder" class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors" title="New Folder" @click.stop="emit('new-sql-folder')">
       <AppIcon name="folder-plus" size-class="w-3.5 h-3.5" />
     </button>
-    <button type="button" class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors" title="New SQL File" @click.stop="emit('new-sql-file')">
+    <button type="button" aria-label="New SQL File" class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors" title="New SQL File" @click.stop="emit('new-sql-file')">
       <AppIcon name="plus" size-class="w-3.5 h-3.5" />
     </button>
-    <button type="button" class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors" title="Refresh" @click.stop="emit('refresh-sql-files')">
+    <button type="button" aria-label="Refresh" class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors" title="Refresh" @click.stop="emit('refresh-sql-files')">
       <AppIcon name="refresh" size-class="w-3.5 h-3.5" />
     </button>
   </template>
   <button
     v-else-if="panelId === 'active-connections'"
     type="button"
-    class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors"
+    aria-label="Refresh Active Sessions"
+    class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors"
     title="Refresh Active Sessions"
     @click.stop="emit('refresh-active-connections')"
   >
@@ -82,7 +85,8 @@ const emit = defineEmits<{
   <button
     v-else-if="panelId === 'snapshots'"
     type="button"
-    class="p-0.5 rounded hover:bg-white/10 hover:text-[var(--dbn-text)] transition-colors"
+    aria-label="Refresh Snapshots"
+    class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors"
     title="Refresh Snapshots"
     @click.stop="emit('refresh-snapshots')"
   >

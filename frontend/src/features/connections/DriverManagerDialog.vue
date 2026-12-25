@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { CheckCircle2, Download, Loader2, RefreshCw, Settings2, X } from "lucide-vue-next";
 import AppIcon from "@/components/ui/AppIcon.vue";
+import AppModal from "@/components/ui/AppModal.vue";
 import { api, type DriverKind, type DriverStatus } from "@/lib/api";
 
 const props = defineProps<{ open: boolean }>();
@@ -67,11 +68,7 @@ async function handleInstall(driverId: DriverKind) {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-    @mousedown.self="emit('update:open', false)"
-  >
+  <AppModal :open="open" aria-label="Driver manager" @close="emit('update:open', false)">
     <div class="w-full max-w-2xl dbn-panel-card border dbn-border dbn-panel shadow-2xl overflow-hidden text-xs">
       <!-- Header -->
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border dbn-elevated">
@@ -93,7 +90,7 @@ async function handleInstall(driverId: DriverKind) {
             <Settings2 class="w-3 h-3" />
             <span>Manifest</span>
           </button>
-          <button type="button" class="p-1 rounded dbn-muted hover:opacity-100" @click="emit('update:open', false)">
+          <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('update:open', false)">
             <X class="w-4 h-4" />
           </button>
         </div>
@@ -175,5 +172,5 @@ async function handleInstall(driverId: DriverKind) {
         </div>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Check, Moon, Sun, X } from "lucide-vue-next";
 import AppIcon from "@/components/ui/AppIcon.vue";
+import AppModal from "@/components/ui/AppModal.vue";
 import AppSelect from "@/components/ui/AppSelect.vue";
 import { useTheme } from "@/composables/useTheme";
 
@@ -27,14 +28,14 @@ const {
 </script>
 
 <template>
-  <div v-if="open" class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+  <AppModal :open="open" aria-label="Appearance settings" @close="emit('update:open', false)">
     <div class="w-full max-w-lg rounded-lg border dbn-elevated shadow-2xl overflow-hidden">
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border">
         <div class="flex items-center gap-2 text-sm font-semibold">
           <AppIcon name="palette" />
           <span>Appearance</span>
         </div>
-        <button type="button" class="dbn-muted hover:opacity-80" @click="emit('update:open', false)">
+        <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('update:open', false)">
           <X class="w-4 h-4" />
         </button>
       </div>
@@ -110,7 +111,10 @@ const {
 
         <!-- Icon Sets -->
         <div class="space-y-1.5">
-          <div class="font-semibold uppercase tracking-wide dbn-muted text-[11px]">Icon Set</div>
+          <div class="flex items-center justify-between gap-2">
+            <div class="font-semibold uppercase tracking-wide dbn-muted text-[11px]">Icon Set</div>
+            <span class="text-[10px] dbn-muted">Lucide is bundled offline; alternate icon sets load on demand.</span>
+          </div>
           <div class="space-y-2">
             <button
               v-for="set in ICON_THEMES"
@@ -181,5 +185,5 @@ const {
         </div>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>

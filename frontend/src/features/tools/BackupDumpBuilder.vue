@@ -235,7 +235,7 @@ watch(
             v-for="db in filteredDbs"
             :key="db"
             class="flex items-center justify-between gap-2 px-1.5 py-1 rounded cursor-pointer border transition-colors"
-            :class="activeDb === db ? 'dbn-accent-active' : 'border-transparent hover:bg-white/5'"
+            :class="activeDb === db ? 'dbn-accent-active' : 'border-transparent dbn-hover-subtle'"
             @click="focusDb(db)"
           >
             <div class="min-w-0 flex items-center gap-1.5" @click.stop>

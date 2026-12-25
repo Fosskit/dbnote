@@ -17,9 +17,20 @@ function clearTimer() {
   }
 }
 
+const TOOLTIP_ID = "dbn-global-tooltip";
+
 function restoreTitle() {
-  if (activeTarget && stashedTitle !== null && !activeTarget.hasAttribute("title")) {
-    activeTarget.setAttribute("title", stashedTitle);
+  if (activeTarget) {
+    if (activeTarget.getAttribute("aria-describedby") === TOOLTIP_ID) {
+      activeTarget.removeAttribute("aria-describedby");
+    }
+    if (activeTarget.hasAttribute("data-dbn-stashed-aria")) {
+      activeTarget.removeAttribute("aria-label");
+      activeTarget.removeAttribute("data-dbn-stashed-aria");
+    }
+    if (stashedTitle !== null && !activeTarget.hasAttribute("title")) {
+      activeTarget.setAttribute("title", stashedTitle);
+    }
   }
   activeTarget = null;
   stashedTitle = null;
@@ -78,6 +89,11 @@ function scheduleTooltip(target: Element) {
 
   activeTarget = target;
   stashedTitle = rawTitle;
+  if (!target.hasAttribute("aria-label")) {
+    target.setAttribute("aria-label", trimmed);
+    target.setAttribute("data-dbn-stashed-aria", "1");
+  }
+  target.setAttribute("aria-describedby", TOOLTIP_ID);
   target.removeAttribute("title");
   text.value = trimmed;
 
@@ -161,6 +177,7 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <div
       v-if="visible"
+      :id="TOOLTIP_ID"
       ref="tooltipRef"
       role="tooltip"
       class="fixed z-[9999] pointer-events-none dbn-elevated border dbn-border shadow-lg text-[11px] leading-tight px-2 py-1 rounded whitespace-nowrap"

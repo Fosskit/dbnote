@@ -1,6 +1,38 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, type Component } from "vue";
 import { Icon } from "@iconify/vue";
+import {
+  Activity,
+  BookOpen,
+  CalendarClock,
+  Camera,
+  Columns3,
+  Database,
+  FileCode2,
+  FileText,
+  Filter,
+  Folder,
+  FolderCode,
+  FolderPlus,
+  KeyRound,
+  Link,
+  ListChecks,
+  Lock,
+  Package,
+  Palette,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Server,
+  Shield,
+  Table2,
+  Terminal,
+  Trash2,
+  Unlink,
+} from "lucide-vue-next";
 import { useTheme, type IconThemeId } from "@/composables/useTheme";
 
 export type AppIconName =
@@ -212,9 +244,49 @@ const ICON_MAP: Record<IconThemeId, Record<AppIconName, string>> = {
   },
 };
 
+const LUCIDE_COMPONENTS: Record<AppIconName, Component> = {
+  database: Database,
+  server: Server,
+  table: Table2,
+  columns: Columns3,
+  key: KeyRound,
+  notebook: BookOpen,
+  diary: CalendarClock,
+  page: FileText,
+  query: Terminal,
+  folder: Folder,
+  "folder-plus": FolderPlus,
+  "sql-files": FolderCode,
+  file: FileCode2,
+  drivers: Package,
+  palette: Palette,
+  play: Play,
+  save: Save,
+  refresh: RefreshCw,
+  plus: Plus,
+  trash: Trash2,
+  search: Search,
+  filter: Filter,
+  edit: Pencil,
+  lock: Lock,
+  shield: Shield,
+  link: Link,
+  unlink: Unlink,
+  activity: Activity,
+  camera: Camera,
+  jobs: ListChecks,
+};
+
 const resolvedIcon = computed(() => ICON_MAP[activeSet.value]?.[props.name] ?? ICON_MAP.lucide[props.name]);
 </script>
 
 <template>
-  <Icon :icon="resolvedIcon" :class="sizeClass" class="flex-shrink-0" />
+  <component
+    :is="LUCIDE_COMPONENTS[name]"
+    v-if="activeSet === 'lucide'"
+    :class="sizeClass"
+    class="flex-shrink-0"
+    aria-hidden="true"
+  />
+  <Icon v-else :icon="resolvedIcon" :class="sizeClass" class="flex-shrink-0" aria-hidden="true" />
 </template>

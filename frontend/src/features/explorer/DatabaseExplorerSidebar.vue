@@ -488,26 +488,27 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
                 <ChevronRight v-else class="w-3 h-3 flex-shrink-0 dbn-muted" />
                 <AppIcon name="server" size-class="w-3.5 h-3.5 flex-shrink-0 text-sky-400" />
                 <span class="truncate">{{ conn.name }}</span>
-                <span class="px-1 rounded border text-[10px]" :class="envBadgeClass(conn.environment)">
+                <span class="px-1 rounded border text-[11px]" :class="envBadgeClass(conn.environment)">
                   {{ conn.environment }}
                 </span>
               </span>
-              <span class="opacity-0 group-hover:opacity-100 flex items-center gap-0.5">
+              <span class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 flex items-center gap-0.5">
                 <button
                   type="button"
-                  class="p-0.5 dbn-muted hover:opacity-100"
+                  aria-label="Filter visible databases"
+                  class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:opacity-100"
                   title="Filter visible databases"
                   @click.stop="dbFilterConnId = dbFilterConnId === conn.id ? null : conn.id"
                 >
                   <AppIcon name="filter" size-class="w-3 h-3" />
                 </button>
-                <button type="button" class="p-0.5 dbn-muted hover:opacity-100" title="Refresh" @click.stop="loadDatabases(conn)">
+                <button type="button" aria-label="Refresh databases" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:opacity-100" title="Refresh" @click.stop="loadDatabases(conn)">
                   <AppIcon name="refresh" size-class="w-3 h-3" />
                 </button>
-                <button type="button" class="p-0.5 dbn-muted hover:opacity-100" title="Edit" @click.stop="emit('edit-connection', conn)">
+                <button type="button" aria-label="Edit connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:opacity-100" title="Edit" @click.stop="emit('edit-connection', conn)">
                   <AppIcon name="edit" size-class="w-3 h-3" />
                 </button>
-                <button type="button" class="p-0.5 dbn-muted hover:text-rose-400" title="Delete" @click.stop="deleteConnection(conn.id)">
+                <button type="button" aria-label="Delete connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:text-rose-400" title="Delete" @click.stop="deleteConnection(conn.id)">
                   <AppIcon name="trash" size-class="w-3 h-3" />
                 </button>
               </span>
@@ -605,26 +606,27 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
             <ChevronRight v-else class="w-3 h-3 flex-shrink-0 dbn-muted" />
             <AppIcon name="server" size-class="w-3.5 h-3.5 flex-shrink-0 text-sky-400" />
             <span class="truncate">{{ conn.name }}</span>
-            <span class="px-1 rounded border text-[10px]" :class="envBadgeClass(conn.environment)">
+            <span class="px-1 rounded border text-[11px]" :class="envBadgeClass(conn.environment)">
               {{ conn.environment }}
             </span>
           </span>
-          <span class="opacity-0 group-hover:opacity-100 flex items-center gap-0.5">
+          <span class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 flex items-center gap-0.5">
             <button
               type="button"
-              class="p-0.5 dbn-muted hover:opacity-100"
+              aria-label="Filter visible databases"
+              class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:opacity-100"
               title="Filter visible databases"
               @click.stop="dbFilterConnId = dbFilterConnId === conn.id ? null : conn.id"
             >
               <AppIcon name="filter" size-class="w-3 h-3" />
             </button>
-            <button type="button" class="p-0.5 dbn-muted hover:opacity-100" title="Refresh" @click.stop="loadDatabases(conn)">
+            <button type="button" aria-label="Refresh databases" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:opacity-100" title="Refresh" @click.stop="loadDatabases(conn)">
               <AppIcon name="refresh" size-class="w-3 h-3" />
             </button>
-            <button type="button" class="p-0.5 dbn-muted hover:opacity-100" title="Edit" @click.stop="emit('edit-connection', conn)">
+            <button type="button" aria-label="Edit connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:opacity-100" title="Edit" @click.stop="emit('edit-connection', conn)">
               <AppIcon name="edit" size-class="w-3 h-3" />
             </button>
-            <button type="button" class="p-0.5 dbn-muted hover:text-rose-400" title="Delete" @click.stop="deleteConnection(conn.id)">
+            <button type="button" aria-label="Delete connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:text-rose-400" title="Delete" @click.stop="deleteConnection(conn.id)">
               <AppIcon name="trash" size-class="w-3 h-3" />
             </button>
           </span>

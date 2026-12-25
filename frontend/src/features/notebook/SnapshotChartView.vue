@@ -18,14 +18,14 @@ const maxCategories = ref(25);
 const hoveredIdx = ref<number | null>(null);
 
 const PALETTE = [
-  "#38bdf8",
-  "#34d399",
-  "#a78bfa",
-  "#fbbf24",
-  "#f472b6",
-  "#fb7185",
-  "#22d3ee",
-  "#818cf8",
+  "var(--dbn-chart-1)",
+  "var(--dbn-chart-2)",
+  "var(--dbn-chart-3)",
+  "var(--dbn-chart-4)",
+  "var(--dbn-chart-5)",
+  "var(--dbn-chart-6)",
+  "var(--dbn-chart-7)",
+  "var(--dbn-chart-8)",
 ];
 
 const colOptions = computed<SelectOption<string>[]>(() =>
@@ -207,14 +207,14 @@ const pieSlices = computed(() => {
         <svg viewBox="0 0 760 270" class="w-full flex-1 min-h-[240px]">
           <line x1="48" y1="220" x2="710" y2="220" stroke="currentColor" stroke-opacity="0.2" />
           <line x1="48" y1="20" x2="48" y2="220" stroke="currentColor" stroke-opacity="0.2" />
-          <path v-if="chartType === 'area'" :d="areaPathStr" fill="#38bdf8" fill-opacity="0.2" />
-          <polyline :points="polylineStr" fill="none" stroke="#38bdf8" stroke-width="2.5" />
+          <path v-if="chartType === 'area'" :d="areaPathStr" fill="var(--dbn-chart-1)" fill-opacity="0.2" />
+          <polyline :points="polylineStr" fill="none" stroke="var(--dbn-chart-1)" stroke-width="2.5" />
           <g v-for="(pt, idx) in linePoints" :key="pt.label">
             <circle
               :cx="pt.x"
               :cy="pt.y"
               :r="hoveredIdx === idx ? 5.5 : 3.5"
-              fill="#38bdf8"
+              fill="var(--dbn-chart-1)"
               class="cursor-pointer"
               @mouseenter="hoveredIdx = idx"
               @mouseleave="hoveredIdx = null"

@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-vue-next";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
+import AppModal from "@/components/ui/AppModal.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import {
   api,
@@ -551,12 +552,8 @@ async function runTransfer() {
 </script>
 
 <template>
-  <div
-    v-if="open && source"
-    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-    @click.self="emit('close')"
-  >
-    <div class="w-[94vw] max-w-5xl h-[86vh] dbn-panel border dbn-border rounded-xl shadow-2xl flex flex-col overflow-hidden text-xs">
+  <AppModal :open="open && !!source" aria-label="Transfer table data" @close="emit('close')">
+    <div v-if="source" class="w-[94vw] max-w-5xl h-[86vh] dbn-panel border dbn-border rounded-xl shadow-2xl flex flex-col overflow-hidden text-xs">
       <!-- Header -->
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border dbn-elevated flex-shrink-0">
         <div class="flex items-center gap-2.5">
@@ -568,7 +565,7 @@ async function runTransfer() {
             </p>
           </div>
         </div>
-        <button type="button" class="p-1 rounded dbn-muted hover:opacity-100" @click="emit('close')">
+        <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('close')">
           <X class="w-4 h-4" />
         </button>
       </div>
@@ -576,20 +573,20 @@ async function runTransfer() {
       <!-- Body -->
       <div class="flex-1 overflow-hidden flex flex-col p-4 gap-3">
         <!-- Target Configuration -->
-        <div class="grid grid-cols-12 gap-2.5 p-3 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
-          <div class="col-span-3 space-y-1">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 p-3 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
+          <div class="lg:col-span-3 space-y-1">
             <label class="text-[10px] dbn-muted uppercase">Target Server / Connection</label>
             <AppSelect v-model="targetConnectionId" :options="connectionOptions" />
           </div>
-          <div class="col-span-3 space-y-1">
+          <div class="lg:col-span-3 space-y-1">
             <label class="text-[10px] dbn-muted uppercase">Target Database</label>
             <AppSelect v-model="targetDatabase" :options="databaseOptions" />
           </div>
-          <div class="col-span-3 space-y-1">
+          <div class="lg:col-span-3 space-y-1">
             <label class="text-[10px] dbn-muted uppercase">Transfer Mode</label>
             <AppSelect v-model="strategy" :options="strategyOptions" />
           </div>
-          <div class="col-span-3 space-y-1">
+          <div class="lg:col-span-3 space-y-1">
             <label class="text-[10px] dbn-muted uppercase">
               {{ strategy === "create" ? "New Table Name" : "Target Table" }}
             </label>
@@ -814,5 +811,5 @@ async function runTransfer() {
         </div>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>
