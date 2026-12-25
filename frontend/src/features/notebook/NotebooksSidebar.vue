@@ -5,6 +5,7 @@ import AppCheckbox from "@/components/ui/AppCheckbox.vue";
 import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
 import { handleListKeydown } from "@/composables/useListKeyNav";
+import { confirmAction } from "@/composables/useConfirm";
 import { api, type ConnectionConfig, type NotebookLibrary, type NotebookMeta } from "@/lib/api";
 
 const props = defineProps<{
@@ -43,6 +44,22 @@ const ctxMenu = reactive<{
   items: ContextMenuItem[];
 }>({ open: false, x: 0, y: 0, kind: null, notebook: null, page: null, items: [] });
 
+function openPanelMenu(ev: MouseEvent) {
+  ctxMenu.kind = null;
+  ctxMenu.notebook = null;
+  ctxMenu.page = null;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  ctxMenu.items = [
+    { id: "new-notebook", label: "New Notebook", icon: "folder-plus" },
+    { id: "refresh-notebooks", label: "Refresh Notebooks", icon: "refresh" },
+    { id: "div-panel", label: "", divider: true },
+    { id: "expand-all", label: "Expand All", icon: "notebook" },
+    { id: "collapse-all", label: "Collapse All", icon: "notebook" },
+  ];
+  ctxMenu.open = true;
+}
+
 function openNotebookMenu(ev: MouseEvent, nb: NotebookMeta) {
   ctxMenu.kind = "notebook";
   ctxMenu.notebook = nb;
@@ -77,6 +94,22 @@ function openPageMenu(ev: MouseEvent, nb: NotebookMeta, pg: { id: string; title:
 }
 
 async function onSelectContext(id: string) {
+  if (id === "new-notebook") {
+    await createNotebook();
+    return;
+  }
+  if (id === "refresh-notebooks") {
+    await loadLibrary();
+    return;
+  }
+  if (id === "expand-all") {
+    for (const nb of library.value.notebooks) expandedNotebooks[nb.id] = true;
+    return;
+  }
+  if (id === "collapse-all") {
+    for (const nb of library.value.notebooks) expandedNotebooks[nb.id] = false;
+    return;
+  }
   if (id === "new-page" && ctxMenu.notebook) await createPage(ctxMenu.notebook);
   else if (id === "toggle-diary" && ctxMenu.notebook) await toggleNotebookDiaryMode(ctxMenu.notebook);
   else if (id === "delete-nb" && ctxMenu.notebook) await deleteNotebook(ctxMenu.notebook.id);
@@ -144,6 +177,14 @@ async function toggleNotebookDiaryMode(nb: NotebookMeta) {
 }
 
 async function deleteNotebook(id: string) {
+  const nb = library.value.notebooks.find((n) => n.id === id);
+  const ok = await confirmAction({
+    title: "Delete Notebook",
+    message: `Delete notebook "${nb?.name ?? id}" and all its pages? This cannot be undone.`,
+    confirmLabel: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
   const pagesToDelete = pagesFor(id).map((p) => p.id);
   await api.deleteNotebook(id);
   for (const pid of pagesToDelete) emit("page-deleted", pid);
@@ -182,6 +223,14 @@ async function createPage(nb: NotebookMeta, defaultTitle?: string) {
 }
 
 async function deletePage(id: string) {
+  const pg = library.value.pages.find((p) => p.id === id);
+  const ok = await confirmAction({
+    title: "Delete Page",
+    message: `Delete page "${pg?.title ?? id}"? This cannot be undone.`,
+    confirmLabel: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
   await api.deleteNotebookPage(id);
   emit("page-deleted", id);
   await loadLibrary();
@@ -232,6 +281,7 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
       tabindex="0"
       class="flex-1 overflow-y-auto p-1.5 space-y-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
       @keydown="handleListKeydown($event, listRef)"
+      @contextmenu.prevent="openPanelMenu($event)"
     >
       <div v-for="nb in filteredNotebooks" :key="nb.id" class="space-y-0.5">
         <div
@@ -239,7 +289,7 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
           tabindex="-1"
           class="group flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
           @click="expandedNotebooks[nb.id] = !(expandedNotebooks[nb.id] ?? true)"
-          @contextmenu.prevent="openNotebookMenu($event, nb)"
+          @contextmenu.prevent.stop="openNotebookMenu($event, nb)"
         >
           <span class="flex items-center gap-1.5 font-medium truncate">
             <ChevronDown v-if="expandedNotebooks[nb.id] ?? true" class="w-3.5 h-3.5 dbn-muted" />
@@ -291,7 +341,7 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
             class="group flex items-center justify-between px-2 py-1 rounded border border-transparent cursor-pointer"
             :class="activePageId === pg.id ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
             @click="emit('open-page', { pageId: pg.id, title: pg.title, diaryMode: !!nb.diaryMode })"
-            @contextmenu.prevent="openPageMenu($event, nb, pg)"
+            @contextmenu.prevent.stop="openPageMenu($event, nb, pg)"
           >
             <span class="flex items-center gap-1.5 truncate">
               <AppIcon

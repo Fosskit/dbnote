@@ -6,6 +6,7 @@ import AppIcon from "@/components/ui/AppIcon.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import SqlFileTreeNode from "@/features/files/SqlFileTreeNode.vue";
 import { handleListKeydown } from "@/composables/useListKeyNav";
+import { confirmAction } from "@/composables/useConfirm";
 
 const emit = defineEmits<{
   (e: "open-file", payload: { path: string; content: string }): void;
@@ -29,6 +30,21 @@ const ctxMenu = reactive<{
   items: ContextMenuItem[];
 }>({ open: false, x: 0, y: 0, node: null, items: [] });
 
+function openPanelMenu(ev: MouseEvent) {
+  ctxMenu.node = null;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  ctxMenu.items = [
+    { id: "panel-new-file", label: "New SQL File", icon: "plus" },
+    { id: "panel-new-folder", label: "New Folder", icon: "folder-plus" },
+    { id: "panel-attach", label: "Attach Folder...", icon: "link" },
+    { id: "div-panel", label: "", divider: true },
+    { id: "panel-refresh", label: "Refresh Files", icon: "refresh" },
+    { id: "panel-collapse-all", label: "Collapse All", icon: "folder" },
+  ];
+  ctxMenu.open = true;
+}
+
 function openNodeContextMenu(payload: { event: MouseEvent; node: SqlFileNode }) {
   const { event, node } = payload;
   ctxMenu.node = node;
@@ -38,7 +54,7 @@ function openNodeContextMenu(payload: { event: MouseEvent; node: SqlFileNode }) 
     const items: ContextMenuItem[] = [
       { id: "new-file", label: "New SQL File Here", icon: "plus" },
       { id: "new-folder", label: "New Folder Here", icon: "folder-plus" },
-      { id: "copy-path", label: "Copy Path", icon: "edit" },
+      { id: "copy-path", label: "Copy Path", icon: "copy" },
     ];
     if (node.isRoot) {
       items.push({ id: "attach", label: "Attach Folder...", icon: "link" });
@@ -54,7 +70,7 @@ function openNodeContextMenu(payload: { event: MouseEvent; node: SqlFileNode }) 
   } else {
     ctxMenu.items = [
       { id: "open", label: "Open in Editor", icon: "file" },
-      { id: "copy-path", label: "Copy Path", icon: "edit" },
+      { id: "copy-path", label: "Copy Path", icon: "copy" },
       { id: "div", label: "", divider: true },
       { id: "delete", label: "Delete File", icon: "trash", danger: true },
     ];
@@ -63,6 +79,26 @@ function openNodeContextMenu(payload: { event: MouseEvent; node: SqlFileNode }) 
 }
 
 async function onSelectContext(id: string) {
+  if (id === "panel-new-file") {
+    createMode.value = "file";
+    return;
+  }
+  if (id === "panel-new-folder") {
+    createMode.value = "folder";
+    return;
+  }
+  if (id === "panel-attach") {
+    await attachFolder();
+    return;
+  }
+  if (id === "panel-refresh") {
+    await loadTree();
+    return;
+  }
+  if (id === "panel-collapse-all") {
+    for (const k of Object.keys(expandedDirs)) expandedDirs[k] = false;
+    return;
+  }
   const node = ctxMenu.node;
   if (!node) return;
   if (id === "new-file") {
@@ -190,7 +226,26 @@ async function submitAttachPath() {
   }
 }
 
+function findNodeByRootId(nodes: SqlFileNode[], rootId: string): SqlFileNode | null {
+  for (const n of nodes) {
+    if (n.rootId === rootId) return n;
+    if (n.isDir) {
+      const found = findNodeByRootId(n.children, rootId);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 async function detachRoot(rootId: string) {
+  const node = findNodeByRootId(tree.value, rootId);
+  const ok = await confirmAction({
+    title: "Detach Folder",
+    message: `Detach folder "${node?.name ?? rootId}" from DBNotebook? Files on disk will not be deleted.`,
+    confirmLabel: "Detach",
+    danger: true,
+  });
+  if (!ok) return;
   await api.detachSqlRoot(rootId);
   await loadTree();
 }
@@ -201,6 +256,18 @@ async function openFile(path: string) {
 }
 
 async function deleteNode(path: string) {
+  const node = findNode(tree.value, path);
+  const isDir = Boolean(node?.isDir);
+  const name = node?.name ?? path;
+  const ok = await confirmAction({
+    title: isDir ? "Delete Folder" : "Delete SQL File",
+    message: isDir
+      ? `Delete folder "${name}" and all files inside it? This cannot be undone.`
+      : `Delete file "${name}"? This cannot be undone.`,
+    confirmLabel: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
   await api.deleteSqlPath(path);
   await loadTree();
 }
@@ -295,6 +362,7 @@ defineExpose({ refresh: loadTree, toggleCreate, attachFolder });
       tabindex="0"
       class="flex-1 overflow-y-auto p-1.5 space-y-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
       @keydown="handleListKeydown($event, listRef)"
+      @contextmenu.prevent="openPanelMenu($event)"
     >
       <SqlFileTreeNode
         v-for="node in visibleTree"
