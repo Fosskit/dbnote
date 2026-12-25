@@ -5,12 +5,12 @@ import AppIcon, { type AppIconName } from "@/components/ui/AppIcon.vue";
 import type { DockZone, PanelId, PanelPlacement } from "@/composables/useWorkspaceLayout";
 
 const PANEL_ICON_META: Record<PanelId, { icon: AppIconName; color: string }> = {
-  explorer: { icon: "database", color: "text-sky-400" },
-  queries: { icon: "query", color: "text-cyan-400" },
-  notebooks: { icon: "notebook", color: "text-indigo-400" },
-  "sql-files": { icon: "sql-files", color: "text-amber-400" },
-  snapshots: { icon: "camera", color: "text-pink-400" },
-  "active-connections": { icon: "activity", color: "text-emerald-400" },
+  explorer: { icon: "database", color: "dbn-text-info" },
+  queries: { icon: "query", color: "dbn-text-info" },
+  notebooks: { icon: "notebook", color: "dbn-text-indigo" },
+  "sql-files": { icon: "sql-files", color: "dbn-text-warning" },
+  snapshots: { icon: "camera", color: "dbn-text-danger" },
+  "active-connections": { icon: "activity", color: "dbn-text-success" },
 };
 
 const props = defineProps<{
@@ -37,6 +37,17 @@ const containerStyle = computed(() => {
   if (props.panels.length === 0) return undefined;
   return isHorizontal.value ? { height: `${props.size}px` } : { width: `${props.size}px` };
 });
+
+const totalWeight = computed(() =>
+  props.panels.reduce((acc, p) => acc + (p.weight > 0 ? p.weight : 1), 0),
+);
+
+function panelFlexStyle(panel: PanelPlacement) {
+  if (props.panels.length <= 1) return { flex: "1 1 0%" };
+  const w = panel.weight > 0 ? panel.weight : 1;
+  const sum = totalWeight.value || 1;
+  return { flex: `${(w / sum) * props.panels.length} 1 0%` };
+}
 
 const handlePositionClass = computed(() => {
   if (props.zone === "left" || props.zone === "inner-left") {
@@ -171,7 +182,7 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
     <template v-for="(panel, idx) in panels" :key="panel.id">
       <div
         class="flex flex-col min-w-0 min-h-0 overflow-hidden dbn-panel-card border dbn-border dbn-panel max-md:shadow-2xl"
-        :style="{ flex: `${panel.weight || 1} 1 0%` }"
+        :style="panelFlexStyle(panel)"
       >
         <!-- Draggable Panel Header -->
         <div
@@ -205,7 +216,7 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
             <button
               type="button"
               aria-label="Hide panel"
-              class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-rose-400 transition-colors"
+              class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-danger)] transition-colors"
               title="Hide panel"
               @click.stop="emit('close-panel', panel.id)"
             >
@@ -223,7 +234,7 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
       <!-- Inter-panel Splitter (top/down for vertical zones, left/right for horizontal zones) -->
       <div
         v-if="idx < panels.length - 1"
-        class="relative flex-shrink-0 rounded-full touch-none transition-colors hover:bg-indigo-500/60 before:absolute before:-inset-1.5 before:content-['']"
+        class="relative flex-shrink-0 rounded-full touch-none transition-colors hover:bg-[var(--dbn-accent)]/60 before:absolute before:-inset-1.5 before:content-['']"
         :class="isHorizontal ? 'w-1 h-full cursor-col-resize' : 'h-1 w-full cursor-row-resize'"
         title="Drag to resize split"
         @pointerdown="startSplitResize($event, idx)"
@@ -233,7 +244,7 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
     <!-- Outer Zone Resize Handle -->
     <div
       v-if="panels.length > 0"
-      class="absolute z-20 touch-none transition-colors hover:bg-indigo-500/60 before:absolute before:-inset-1.5 before:content-['']"
+      class="absolute z-20 touch-none transition-colors hover:bg-[var(--dbn-accent)]/60 before:absolute before:-inset-1.5 before:content-['']"
       :class="handlePositionClass"
       title="Drag to resize zone"
       @pointerdown="startResize"
