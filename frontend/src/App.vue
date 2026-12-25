@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { Activity, ClipboardCopy, Copy, Loader2, Minus, Square, Wrench, X } from "lucide-vue-next";
+import { Activity, ClipboardCopy, Copy, Keyboard, Loader2, Minus, Plus, Square, Wrench, X } from "lucide-vue-next";
 import {
   api,
   type BackgroundJob,
@@ -16,6 +16,7 @@ import {
 } from "./lib/api";
 import AppIcon from "./components/ui/AppIcon.vue";
 import AppTooltip from "./components/ui/AppTooltip.vue";
+import AppContextMenu, { type ContextMenuItem } from "./components/ui/AppContextMenu.vue";
 import type { SelectOption } from "./components/ui/AppSelect.vue";
 import QuickSearchModal, { type QuickSearchMode } from "./components/ui/QuickSearchModal.vue";
 import DockPanelContent from "./components/layout/DockPanelContent.vue";
@@ -39,6 +40,7 @@ const TableTransferDialog = defineAsyncComponent(() => import("./features/explor
 const SnapshotAnalyticsTab = defineAsyncComponent(() => import("./features/notebook/SnapshotAnalyticsTab.vue"));
 const AppearanceDialog = defineAsyncComponent(() => import("./features/settings/AppearanceDialog.vue"));
 const UpdateDialog = defineAsyncComponent(() => import("./features/settings/UpdateDialog.vue"));
+const ShortcutsModal = defineAsyncComponent(() => import("./components/ui/ShortcutsModal.vue"));
 
 const {
   panels,
@@ -47,6 +49,7 @@ const {
   panelsInZone,
   isPanelVisible,
   togglePanel,
+  toggleZone,
   movePanelToZone,
   movePanelToNextZone,
   effectiveZoneSize,
@@ -252,16 +255,131 @@ function openQuickSearch(mode: QuickSearchMode) {
   quickSearchOpen.value = true;
 }
 
+const shortcutsDialogOpen = ref(false);
+const shortcutNotice = ref<string | null>(null);
+let shortcutNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+const closedTabsHistory = ref<OpenTab[]>([]);
+
+function showShortcutNotice(msg: string) {
+  shortcutNotice.value = msg;
+  if (shortcutNoticeTimer) clearTimeout(shortcutNoticeTimer);
+  shortcutNoticeTimer = setTimeout(() => {
+    shortcutNotice.value = null;
+  }, 3500);
+}
+
+function reopenLastClosedTab() {
+  const prev = closedTabsHistory.value.pop();
+  if (!prev) return;
+  const existing = tabs.value.find((t) => t.id === prev.id);
+  if (existing) {
+    activeTabId.value = existing.id;
+    return;
+  }
+  tabs.value = [...tabs.value, prev];
+  activeTabId.value = prev.id;
+}
+
+function cycleTab(delta: 1 | -1) {
+  if (tabs.value.length <= 1) return;
+  const idx = tabs.value.findIndex((t) => t.id === activeTab.value?.id);
+  const current = idx >= 0 ? idx : 0;
+  const nextIdx = (current + delta + tabs.value.length) % tabs.value.length;
+  activeTabId.value = tabs.value[nextIdx].id;
+}
+
+function jumpToTabByNumber(num: number) {
+  if (tabs.value.length === 0) return;
+  const target = num === 9 ? tabs.value[tabs.value.length - 1] : tabs.value[num - 1];
+  if (target) activeTabId.value = target.id;
+}
+
+function closeTabOrApp() {
+  if (activeTab.value) {
+    closeTab(activeTab.value.id);
+    return;
+  }
+  if (hasDesktopControls.value) {
+    if (activeTx.value?.inTransaction) {
+      showShortcutNotice("Commit or rollback the active manual transaction before closing DBNote.");
+      return;
+    }
+    flushWorkspaceSave();
+    windowClose();
+  }
+}
+
 function handleGlobalShortcut(ev: KeyboardEvent) {
-  if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+  const mod = ev.ctrlKey || ev.metaKey;
+  if (ev.key === "F1" && !mod && !ev.altKey && !ev.shiftKey) {
+    ev.preventDefault();
+    shortcutsDialogOpen.value = !shortcutsDialogOpen.value;
+    return;
+  }
+  if (mod && ev.shiftKey && !ev.altKey && (ev.key === "?" || ev.key === "/")) {
+    ev.preventDefault();
+    shortcutsDialogOpen.value = !shortcutsDialogOpen.value;
+    return;
+  }
+
+  // Suppress workspace shortcuts while a modal dialog is open
+  if (typeof document !== "undefined" && document.querySelector('[role="dialog"]')) {
+    return;
+  }
+
+  if (!mod) return;
   const key = ev.key.toLowerCase();
+
+  if (ev.altKey && !ev.shiftKey && key === "n") {
+    ev.preventDefault();
+    void createNewQuery();
+    return;
+  }
+  if (ev.altKey) return;
+
+  if (ev.key === "Tab") {
+    ev.preventDefault();
+    cycleTab(ev.shiftKey ? -1 : 1);
+    return;
+  }
+  if (!ev.shiftKey && (ev.key === "PageDown" || ev.key === "PageUp")) {
+    ev.preventDefault();
+    cycleTab(ev.key === "PageDown" ? 1 : -1);
+    return;
+  }
+
   if (ev.shiftKey && key === "f") {
     ev.preventDefault();
     openQuickSearch("content");
     return;
   }
+  if (ev.shiftKey && key === "t") {
+    ev.preventDefault();
+    reopenLastClosedTab();
+    return;
+  }
   if (ev.shiftKey) return;
-  if (key === "t") {
+
+  if (key === "w") {
+    ev.preventDefault();
+    closeTabOrApp();
+  } else if (key === "s") {
+    ev.preventDefault();
+    if (activeTab.value?.kind === "query") {
+      void saveCurrentSqlFile();
+    }
+  } else if (key === "b") {
+    ev.preventDefault();
+    toggleZone("left");
+  } else if (key === "j") {
+    ev.preventDefault();
+    toggleZone("bottom");
+  } else if (/^[1-9]$/.test(key)) {
+    if (tabs.value.length > 0) {
+      ev.preventDefault();
+      jumpToTabByNumber(Number(key));
+    }
+  } else if (key === "t") {
     ev.preventDefault();
     openQuickSearch("table");
   } else if (key === "q") {
@@ -560,16 +678,142 @@ function openSqlFileTab(payload: { path: string; content: string }) {
 function closeTab(id: string) {
   const idx = tabs.value.findIndex((t) => t.id === id);
   const closing = idx >= 0 ? tabs.value[idx] : null;
-  if (closing?.running) {
-    closing.abortController?.abort();
-    if (closing.activeQueryId) {
-      void api.cancelQuery(closing.activeQueryId).catch(() => undefined);
+  if (closing) {
+    if (closing.running) {
+      closing.abortController?.abort();
+      if (closing.activeQueryId) {
+        void api.cancelQuery(closing.activeQueryId).catch(() => undefined);
+      }
     }
+    const snapshot: OpenTab = {
+      ...closing,
+      result: null,
+      error: null,
+      running: false,
+      abortController: undefined,
+      activeQueryId: undefined,
+    };
+    closedTabsHistory.value = [...closedTabsHistory.value.slice(-19), snapshot];
   }
   tabs.value = tabs.value.filter((t) => t.id !== id);
   if (activeTabId.value === id) {
     activeTabId.value = tabs.value[Math.max(0, idx - 1)]?.id ?? null;
   }
+}
+
+const draggedTabId = ref<string | null>(null);
+const tabDropTarget = ref<{ id: string; position: "before" | "after" } | null>(null);
+
+function moveTab(fromId: string, toId: string, position: "before" | "after") {
+  if (fromId === toId) return;
+  const fromIdx = tabs.value.findIndex((t) => t.id === fromId);
+  if (fromIdx < 0) return;
+  const next = [...tabs.value];
+  const [moved] = next.splice(fromIdx, 1);
+  const toIdx = next.findIndex((t) => t.id === toId);
+  if (toIdx < 0) return;
+  next.splice(position === "after" ? toIdx + 1 : toIdx, 0, moved);
+  tabs.value = next;
+}
+
+function onTabDragStart(e: DragEvent, tabId: string) {
+  e.stopPropagation();
+  draggedTabId.value = tabId;
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/x-dbnote-tab", tabId);
+  }
+}
+
+function onTabDragOver(e: DragEvent, tabId: string) {
+  if (!draggedTabId.value || draggedTabId.value === tabId) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  tabDropTarget.value = {
+    id: tabId,
+    position: e.clientX < rect.left + rect.width / 2 ? "before" : "after",
+  };
+}
+
+function onTabDrop(e: DragEvent, tabId: string) {
+  e.preventDefault();
+  e.stopPropagation();
+  if (draggedTabId.value && tabDropTarget.value && draggedTabId.value !== tabId) {
+    moveTab(draggedTabId.value, tabDropTarget.value.id, tabDropTarget.value.position);
+  }
+  draggedTabId.value = null;
+  tabDropTarget.value = null;
+}
+
+function onTabDragEnd() {
+  draggedTabId.value = null;
+  tabDropTarget.value = null;
+}
+
+function onTabKeydown(e: KeyboardEvent, tabId: string) {
+  if (!e.altKey || !e.shiftKey) return;
+  const idx = tabs.value.findIndex((t) => t.id === tabId);
+  if (idx < 0) return;
+  if (e.key === "ArrowLeft" && idx > 0) {
+    e.preventDefault();
+    moveTab(tabId, tabs.value[idx - 1].id, "before");
+  } else if (e.key === "ArrowRight" && idx < tabs.value.length - 1) {
+    e.preventDefault();
+    moveTab(tabId, tabs.value[idx + 1].id, "after");
+  }
+}
+
+function closeOtherTabs(keepId: string) {
+  for (const t of tabs.value.filter((item) => item.id !== keepId)) {
+    closeTab(t.id);
+  }
+  activeTabId.value = keepId;
+}
+
+function closeTabsToRight(id: string) {
+  const idx = tabs.value.findIndex((t) => t.id === id);
+  if (idx < 0) return;
+  for (const t of tabs.value.slice(idx + 1)) {
+    closeTab(t.id);
+  }
+}
+
+function closeAllTabs() {
+  for (const t of [...tabs.value]) {
+    closeTab(t.id);
+  }
+}
+
+const tabMenu = reactive({ open: false, x: 0, y: 0, tabId: "" });
+
+const tabMenuItems = computed<ContextMenuItem[]>(() => {
+  const idx = tabs.value.findIndex((t) => t.id === tabMenu.tabId);
+  const hasOthers = tabs.value.length > 1;
+  const hasRight = idx >= 0 && idx < tabs.value.length - 1;
+  return [
+    { id: "close", label: "Close" },
+    { id: "close-others", label: "Close Others", disabled: !hasOthers },
+    { id: "close-right", label: "Close to the Right", disabled: !hasRight },
+    { id: "close-all", label: "Close All", danger: true, divider: true },
+  ];
+});
+
+function openTabMenu(e: MouseEvent, tabId: string) {
+  tabMenu.tabId = tabId;
+  tabMenu.x = e.clientX;
+  tabMenu.y = e.clientY;
+  tabMenu.open = true;
+}
+
+function handleTabMenuSelect(actionId: string) {
+  const id = tabMenu.tabId;
+  if (!id) return;
+  if (actionId === "close") closeTab(id);
+  else if (actionId === "close-others") closeOtherTabs(id);
+  else if (actionId === "close-right") closeTabsToRight(id);
+  else if (actionId === "close-all") closeAllTabs();
 }
 
 async function runQueryTab(overrideSql?: string, confirmedAllowDestructive = false, skipProdPrompt = false) {
@@ -970,6 +1214,15 @@ const dockCommonListeners = {
           >
             <AppIcon name="drivers" />
           </button>
+          <button
+            type="button"
+            aria-label="Keyboard Shortcuts"
+            class="w-8 h-8 rounded-md flex items-center justify-center dbn-muted dbn-hover hover:text-[var(--dbn-text)] transition-colors"
+            title="Keyboard Shortcuts (F1)"
+            @click="shortcutsDialogOpen = true"
+          >
+            <Keyboard class="w-4 h-4" />
+          </button>
         </div>
       </nav>
 
@@ -1003,44 +1256,79 @@ const dockCommonListeners = {
             <!-- Tab Bar INSIDE Center Content Area -->
             <div
               v-if="tabs.length > 0"
-              ref="tabStripRef"
-              role="tablist"
-              aria-label="Open workspace tabs"
-              class="h-9 border-b dbn-border dbn-panel px-1.5 flex items-center gap-1 overflow-x-auto overflow-y-hidden flex-shrink-0 dbn-no-scrollbar"
-              @wheel.prevent="handleTabStripWheel"
+              class="h-9 border-b dbn-border dbn-panel px-1.5 flex items-center gap-1 flex-shrink-0"
             >
               <div
-                v-for="tab in tabs"
-                :key="tab.id"
-                :ref="(el) => setTabElRef(tab.id, el)"
-                class="h-7 flex items-center rounded text-xs flex-shrink-0 border whitespace-nowrap select-none transition-colors"
-                :class="
-                  activeTab?.id === tab.id
-                    ? 'dbn-elevated dbn-accent-active font-medium'
-                    : 'border-transparent dbn-muted hover:opacity-95 dbn-hover-subtle'
-                "
+                ref="tabStripRef"
+                role="tablist"
+                aria-label="Open workspace tabs"
+                class="flex-1 min-w-0 h-full flex items-center gap-1 overflow-x-auto overflow-y-hidden dbn-no-scrollbar"
+                @wheel.prevent="handleTabStripWheel"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  :aria-selected="activeTab?.id === tab.id"
-                  class="flex items-center gap-1.5 pl-2.5 pr-1 h-full"
-                  @click="activeTabId = tab.id"
+                <div
+                  v-for="tab in tabs"
+                  :key="tab.id"
+                  :ref="(el) => setTabElRef(tab.id, el)"
+                  draggable="true"
+                  class="group relative h-7 flex items-center rounded text-xs flex-shrink-0 border whitespace-nowrap select-none cursor-grab active:cursor-grabbing transition-colors"
+                  :class="[
+                    activeTab?.id === tab.id
+                      ? 'dbn-elevated dbn-accent-active font-medium'
+                      : 'border-transparent dbn-muted hover:opacity-95 dbn-hover-subtle',
+                    draggedTabId === tab.id ? 'opacity-45' : '',
+                  ]"
+                  @dragstart="onTabDragStart($event, tab.id)"
+                  @dragover="onTabDragOver($event, tab.id)"
+                  @drop="onTabDrop($event, tab.id)"
+                  @dragend="onTabDragEnd"
+                  @auxclick.middle.prevent="closeTab(tab.id)"
+                  @contextmenu.prevent="openTabMenu($event, tab.id)"
                 >
-                  <AppIcon v-if="tab.kind === 'table'" name="table" size-class="w-3.5 h-3.5 dbn-text-success" />
-                  <AppIcon v-else-if="tab.kind === 'notebook-page'" name="notebook" size-class="w-3.5 h-3.5 dbn-text-indigo" />
-                  <AppIcon v-else name="query" size-class="w-3.5 h-3.5 dbn-text-info" />
-                  <span>{{ tab.title }}</span>
-                </button>
-                <button
-                  type="button"
-                  :aria-label="`Close ${tab.title}`"
-                  class="w-6 h-6 flex items-center justify-center rounded hover:text-[var(--dbn-danger)] dbn-hover mr-0.5"
-                  @click.stop="closeTab(tab.id)"
-                >
-                  <X class="w-3 h-3" />
-                </button>
+                  <span
+                    v-if="tabDropTarget?.id === tab.id"
+                    aria-hidden="true"
+                    class="pointer-events-none absolute top-0.5 bottom-0.5 w-0.5 rounded-full z-20"
+                    :class="tabDropTarget.position === 'before' ? '-left-1' : '-right-1'"
+                    style="background-color: var(--dbn-accent)"
+                  />
+                  <button
+                    type="button"
+                    role="tab"
+                    :aria-selected="activeTab?.id === tab.id"
+                    :title="tab.title"
+                    class="flex items-center gap-1.5 pl-2.5 pr-1 h-full min-w-0"
+                    @click="activeTabId = tab.id"
+                    @keydown="onTabKeydown($event, tab.id)"
+                  >
+                    <AppIcon v-if="tab.kind === 'table'" name="table" size-class="w-3.5 h-3.5 dbn-text-success flex-shrink-0" />
+                    <AppIcon v-else-if="tab.kind === 'notebook-page'" name="notebook" size-class="w-3.5 h-3.5 dbn-text-indigo flex-shrink-0" />
+                    <AppIcon v-else name="query" size-class="w-3.5 h-3.5 dbn-text-info flex-shrink-0" />
+                    <span class="max-w-[200px] truncate">{{ tab.title }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    :aria-label="`Close ${tab.title}`"
+                    class="w-6 h-6 flex items-center justify-center rounded hover:text-[var(--dbn-danger)] dbn-hover mr-0.5 flex-shrink-0 transition-opacity"
+                    :class="
+                      activeTab?.id === tab.id
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'
+                    "
+                    @click.stop="closeTab(tab.id)"
+                  >
+                    <X class="w-3 h-3" />
+                  </button>
+                </div>
               </div>
+              <button
+                type="button"
+                aria-label="New Query"
+                title="New Query"
+                class="w-7 h-7 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)] flex-shrink-0 transition-colors"
+                @click="createNewQuery()"
+              >
+                <Plus class="w-3.5 h-3.5" />
+              </button>
             </div>
 
             <!-- Active Tab Surface -->
@@ -1126,6 +1414,7 @@ const dockCommonListeners = {
                 @rollback-tx="rollbackManualTx"
                 @export-to-table="openExportRowsToTable($event)"
                 @clear-result="activeTab.result = null; activeTab.error = null"
+                @open-table="openTableTab($event)"
               />
             </main>
               </div>
@@ -1188,6 +1477,9 @@ const dockCommonListeners = {
         <span v-else class="flex-shrink-0">No active connection</span>
         <span v-if="activeTx?.inTransaction" class="dbn-text-warning flex-shrink-0">
           Manual Tx ({{ activeTx.pendingStatements }} pending)
+        </span>
+        <span v-if="shortcutNotice" class="dbn-text-warning truncate">
+          {{ shortcutNotice }}
         </span>
         <span
           v-if="copiedTableWithName"
@@ -1343,6 +1635,15 @@ const dockCommonListeners = {
         }
       "
     />
+    <AppContextMenu
+      :open="tabMenu.open"
+      :x="tabMenu.x"
+      :y="tabMenu.y"
+      :items="tabMenuItems"
+      @close="tabMenu.open = false"
+      @select="handleTabMenuSelect"
+    />
+    <ShortcutsModal :open="shortcutsDialogOpen" @close="shortcutsDialogOpen = false" />
     <AppTooltip />
   </div>
 </template>

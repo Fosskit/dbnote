@@ -37,6 +37,13 @@ import { createSqlCompletionSource } from "./sqlCompletion";
 import { lintSqlSemantics } from "./sqlSemanticLint";
 import { expandSmartSelection, formatSqlClient, selectCurrentStatement, statementRangeAtCursor } from "./sqlStatements";
 import { useSchemaCache } from "./useSchemaCache";
+import {
+  clickableRangeField,
+  createSqlSchemaHighlightExtension,
+  findTableRangeAtPos,
+  refreshSchemaHighlightEffect,
+  setClickableRangeEffect,
+} from "./sqlSchemaHighlight";
 import SqlSearchBar from "./SqlSearchBar.vue";
 
 const props = withDefaults(
@@ -63,6 +70,7 @@ const emit = defineEmits<{
   (e: "update:modelValue", value: string): void;
   (e: "run", sqlToRun: string): void;
   (e: "blur"): void;
+  (e: "openTable", payload: { connectionId: string; database?: string; tableName: string }): void;
 }>();
 
 const { themeMode } = useTheme();
@@ -90,6 +98,25 @@ const searchBarRef = ref<InstanceType<typeof SqlSearchBar> | null>(null);
 let view: EditorView | null = null;
 const themeCompartment = new Compartment();
 const langCompartment = new Compartment();
+const ctrlHoverTable = ref(false);
+let lastClickableRange: { from: number; to: number } | null = null;
+
+function setClickableHover(next: { from: number; to: number } | null) {
+  ctrlHoverTable.value = Boolean(next);
+  if (
+    lastClickableRange?.from === next?.from &&
+    lastClickableRange?.to === next?.to
+  ) {
+    return;
+  }
+  lastClickableRange = next;
+  view?.dispatch({ effects: setClickableRangeEffect.of(next) });
+}
+
+function resolveTableAtPos(docText: string, pos: number) {
+  if (!props.connectionId) return null;
+  return findTableRangeAtPos(docText, pos, props.database, getCached(props.connectionId));
+}
 
 const searchOpen = ref(false);
 const showReplace = ref(false);
@@ -375,6 +402,11 @@ onMounted(() => {
       bracketMatching(),
       closeBrackets(),
       search(),
+      clickableRangeField,
+      createSqlSchemaHighlightExtension(() => ({
+        database: props.database,
+        schema: getCached(props.connectionId),
+      })),
       highlightSelectionMatches(),
       lintGutter(),
       sqlLinter,
@@ -516,7 +548,64 @@ onMounted(() => {
       }),
       EditorView.domEventHandlers({
         blur: () => {
+          setClickableHover(null);
           emit("blur");
+        },
+        mouseleave: () => {
+          setClickableHover(null);
+        },
+        keyup: (event) => {
+          if (!event.ctrlKey && !event.metaKey) {
+            setClickableHover(null);
+          }
+        },
+        mousemove: (event, editorView) => {
+          if (!(event.ctrlKey || event.metaKey) || !props.connectionId) {
+            setClickableHover(null);
+            return;
+          }
+          const pos = editorView.posAtCoords({ x: event.clientX, y: event.clientY });
+          if (pos === null) {
+            setClickableHover(null);
+            return;
+          }
+          const hit = resolveTableAtPos(editorView.state.doc.toString(), pos);
+          setClickableHover(hit ? { from: hit.from, to: hit.to } : null);
+        },
+        mousedown: (event, editorView) => {
+          if (!(event.ctrlKey || event.metaKey) || event.button !== 0 || event.altKey || event.shiftKey || !props.connectionId) {
+            return false;
+          }
+          const pos = editorView.posAtCoords({ x: event.clientX, y: event.clientY });
+          if (pos === null) return false;
+          const docText = editorView.state.doc.toString();
+          const hit = resolveTableAtPos(docText, pos);
+          if (hit) {
+            event.preventDefault();
+            emit("openTable", {
+              connectionId: props.connectionId,
+              database: hit.database,
+              tableName: hit.tableName,
+            });
+            return true;
+          }
+          const dbKey = props.database ?? "";
+          if (props.database && !getCached(props.connectionId)?.tablesByDatabase[dbKey]) {
+            event.preventDefault();
+            const cid = props.connectionId;
+            void ensureDatabaseTables(cid, props.database).then(() => {
+              const resolved = resolveTableAtPos(docText, pos);
+              if (resolved) {
+                emit("openTable", {
+                  connectionId: cid,
+                  database: resolved.database,
+                  tableName: resolved.tableName,
+                });
+              }
+            });
+            return true;
+          }
+          return false;
         },
       }),
     ],
@@ -556,8 +645,13 @@ watch(
   () => [props.connectionId, props.database],
   ([cid, db]) => {
     void ensureSchema(cid, db);
+    view?.dispatch({ effects: refreshSchemaHighlightEffect.of(null) });
   },
 );
+
+watch(cachedTableCount, () => {
+  view?.dispatch({ effects: refreshSchemaHighlightEffect.of(null) });
+});
 
 watch([searchOpen, searchText, replaceText, caseSensitive, wholeWord, regexp], () => {
   syncSearchQuery();
@@ -675,7 +769,8 @@ defineExpose({
 
     <div
       ref="hostRef"
-      class="w-full flex-1 overflow-auto cursor-text"
+      class="w-full flex-1 overflow-auto"
+      :class="ctrlHoverTable ? 'cursor-pointer' : 'cursor-text'"
       :style="{ minHeight }"
       @click="onHostClick"
     />

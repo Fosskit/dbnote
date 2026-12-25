@@ -61,6 +61,7 @@ const emit = defineEmits<{
   rollbackTx: [];
   exportToTable: [payload: { columns: string[]; rows: any[][]; connectionId: string; database?: string }];
   clearResult: [];
+  openTable: [payload: { connectionId: string; database?: string; tableName: string }];
 }>();
 
 const queryEditorRef = ref<InstanceType<typeof SqlCodeEditor> | null>(null);
@@ -136,6 +137,60 @@ function onSeparatorKeydown(event: KeyboardEvent) {
 onBeforeUnmount(() => {
   stopResultsResize();
 });
+
+const ROW_NUM_COL_WIDTH = 52;
+const columnWidths = ref<number[]>([]);
+
+function computeInitialColumnWidths(result: QueryResult | null | undefined): number[] {
+  if (!result || result.columns.length === 0) return [];
+  const sampleCount = Math.min(result.rows.length, 200);
+  return result.columns.map((col, cIdx) => {
+    const headerW = col.length * 7.5 + 38;
+    let cellW = 0;
+    for (let r = 0; r < sampleCount; r++) {
+      const val = result.rows[r]?.[cIdx];
+      if (val !== null && val !== undefined) {
+        const w = Math.min(44, String(val).length) * 7.4 + 28;
+        if (w > cellW) cellW = w;
+      }
+    }
+    return Math.max(96, Math.min(320, Math.round(Math.max(headerW, cellW))));
+  });
+}
+
+watch(
+  () => props.tab.result,
+  (res) => {
+    columnWidths.value = computeInitialColumnWidths(res);
+  },
+  { immediate: true },
+);
+
+const totalTableWidth = computed(
+  () => ROW_NUM_COL_WIDTH + columnWidths.value.reduce((sum, w) => sum + w, 0),
+);
+
+function startColResize(event: PointerEvent, colIdx: number) {
+  event.preventDefault();
+  event.stopPropagation();
+  const startX = event.clientX;
+  const startW = columnWidths.value[colIdx] ?? 140;
+  document.body.style.userSelect = "none";
+
+  activeMove = (moveEvent: PointerEvent) => {
+    const delta = moveEvent.clientX - startX;
+    columnWidths.value[colIdx] = Math.max(64, Math.min(800, Math.round(startW + delta)));
+  };
+
+  activeUp = () => {
+    stopResultsResize();
+  };
+
+  window.addEventListener("pointermove", activeMove);
+  window.addEventListener("pointerup", activeUp);
+  window.addEventListener("pointercancel", activeUp);
+  window.addEventListener("blur", activeUp);
+}
 
 const hasResultsPane = computed(() => Boolean(props.tab.running || props.tab.error || props.tab.result));
 
@@ -489,6 +544,7 @@ function exportQueryResult(format: "csv" | "json") {
         @update:model-value="emit('updateSql', $event)"
         @run="emit('run', $event)"
         @blur="emit('persistTitle')"
+        @open-table="emit('openTable', $event)"
       />
 
       <!-- Horizontal Split Handle -->
@@ -646,24 +702,42 @@ function exportQueryResult(format: "csv" | "json") {
             class="flex-1 min-h-0 overflow-auto scroll-pt-8"
             @scroll.passive="onResultTableScroll"
           >
-            <table v-if="tab.result.columns.length > 0" class="w-full text-xs border-collapse">
+            <table
+              v-if="tab.result.columns.length > 0"
+              class="text-xs border-collapse table-fixed"
+              :style="{ width: `${totalTableWidth}px` }"
+            >
+              <colgroup>
+                <col :style="{ width: `${ROW_NUM_COL_WIDTH}px` }" />
+                <col
+                  v-for="(col, cIdx) in tab.result.columns"
+                  :key="col"
+                  :style="{ width: `${columnWidths[cIdx] ?? 140}px` }"
+                />
+              </colgroup>
               <thead class="sticky top-0 dbn-elevated border-b dbn-border z-10">
                 <tr>
-                  <th class="w-12 px-2.5 py-1.5 text-right font-mono text-[11px] dbn-muted border-r dbn-border select-none">
+                  <th class="px-2.5 py-1.5 text-right font-mono text-[11px] dbn-muted border-r dbn-border select-none">
                     #
                   </th>
                   <th
                     v-for="(col, cIdx) in tab.result.columns"
                     :key="col"
                     :aria-sort="resultSortCol === cIdx ? (resultSortDir === 'asc' ? 'ascending' : 'descending') : 'none'"
-                    class="px-3 py-1.5 text-left font-medium border-r dbn-border cursor-pointer dbn-hover select-none whitespace-nowrap"
+                    class="relative px-3 py-1.5 text-left font-medium border-r dbn-border cursor-pointer dbn-hover select-none whitespace-nowrap"
                     @click="toggleResultSort(cIdx)"
                   >
-                    <span class="inline-flex items-center gap-1">
-                      <span>{{ col }}</span>
-                      <ArrowUp v-if="resultSortCol === cIdx && resultSortDir === 'asc'" class="w-3 h-3 dbn-text-info" />
-                      <ArrowDown v-else-if="resultSortCol === cIdx && resultSortDir === 'desc'" class="w-3 h-3 dbn-text-info" />
+                    <span class="flex items-center gap-1 min-w-0 pr-1.5">
+                      <span class="truncate">{{ col }}</span>
+                      <ArrowUp v-if="resultSortCol === cIdx && resultSortDir === 'asc'" class="w-3 h-3 dbn-text-info flex-shrink-0" />
+                      <ArrowDown v-else-if="resultSortCol === cIdx && resultSortDir === 'desc'" class="w-3 h-3 dbn-text-info flex-shrink-0" />
                     </span>
+                    <span
+                      class="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize touch-none hover:bg-[var(--dbn-accent)]/60"
+                      title="Drag to resize column"
+                      @click.stop
+                      @pointerdown.stop="startColResize($event, cIdx)"
+                    />
                   </th>
                 </tr>
               </thead>
@@ -682,7 +756,7 @@ function exportQueryResult(format: "csv" | "json") {
                   <td
                     v-for="(cell, cIdx) in row"
                     :key="cIdx"
-                    class="px-3 py-1 font-mono border-r dbn-border max-w-[340px] truncate cursor-pointer"
+                    class="px-3 py-1 font-mono border-r dbn-border truncate overflow-hidden cursor-pointer"
                     :class="[
                       isNumericCell(cell) ? 'text-right tabular-nums' : '',
                       selectedCell?.row === virtualResult.start + idx + 1 && selectedCell?.col === tab.result.columns[cIdx]
@@ -739,7 +813,7 @@ function exportQueryResult(format: "csv" | "json") {
           <template v-if="tab.database"> · {{ tab.database }}</template>
         </span>
         <span class="hidden sm:inline truncate">
-          Ctrl+Enter Run · Ctrl+F Find · Ctrl+R Replace · Shift+Alt+F Format
+          Ctrl+Enter Run · Ctrl+F Find · Ctrl+R Replace · Ctrl+Click Table
         </span>
       </div>
     </div>
