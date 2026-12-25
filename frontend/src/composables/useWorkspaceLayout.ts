@@ -126,6 +126,45 @@ export function useWorkspaceLayout() {
     target.visible = nextVisible;
   }
 
+  const lastVisibleByGroup: Record<"left" | "bottom", PanelId[]> = {
+    left: [],
+    bottom: [],
+  };
+
+  function toggleZone(group: "left" | "bottom"): void {
+    const targetZones: DockZone[] = group === "left" ? ["left", "inner-left"] : ["bottom", "inner-bottom"];
+    const inGroup = panels.filter((p) => targetZones.includes(p.zone));
+    const currentlyVisible = inGroup.filter((p) => p.visible);
+
+    if (currentlyVisible.length > 0) {
+      lastVisibleByGroup[group] = currentlyVisible.map((p) => p.id);
+      for (const p of currentlyVisible) {
+        p.visible = false;
+      }
+      return;
+    }
+
+    const toRestore = lastVisibleByGroup[group].filter((id) => inGroup.some((p) => p.id === id));
+    if (toRestore.length > 0) {
+      for (const p of inGroup) {
+        if (toRestore.includes(p.id)) p.visible = true;
+      }
+      return;
+    }
+
+    if (inGroup.length > 0) {
+      inGroup[0].visible = true;
+      return;
+    }
+
+    const fallbackId: PanelId = group === "left" ? "explorer" : "active-connections";
+    const fallback = panels.find((p) => p.id === fallbackId);
+    if (fallback) {
+      fallback.zone = group === "left" ? "left" : "bottom";
+      fallback.visible = true;
+    }
+  }
+
   function movePanelToZone(id: PanelId, zone: DockZone): void {
     const target = panels.find((p) => p.id === id);
     if (target) {
@@ -201,6 +240,7 @@ export function useWorkspaceLayout() {
     panelsInZone,
     isPanelVisible,
     togglePanel,
+    toggleZone,
     movePanelToZone,
     movePanelToNextZone,
     effectiveZoneSize,
