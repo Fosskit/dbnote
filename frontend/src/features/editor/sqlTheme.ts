@@ -77,18 +77,49 @@ export function createSqlEditorTheme(mode: ThemeMode) {
         outline: "1px solid var(--dbn-accent)",
         borderRadius: "2px",
       },
+      ".cm-matchingBracket": {
+        backgroundColor: "var(--dbn-accent-soft)",
+        outline: "1px solid var(--dbn-accent)",
+        borderRadius: "2px",
+      },
+      ".cm-sql-schema": {
+        color: isDark ? "#c084fc" : "#7c3aed",
+        fontWeight: "500",
+      },
+      ".cm-sql-table": {
+        color: isDark ? "#2dd4bf" : "#0f766e",
+        fontWeight: "500",
+      },
+      ".cm-sql-column": {
+        color: isDark ? "#7dd3fc" : "#0369a1",
+      },
+      ".cm-sql-table-clickable": {
+        textDecoration: "underline",
+        textUnderlineOffset: "3px",
+        textDecorationThickness: "1.5px",
+        backgroundColor: "var(--dbn-accent-soft)",
+        borderRadius: "3px",
+        cursor: "pointer",
+      },
     },
     { dark: isDark },
   );
 
   const highlightStyle = HighlightStyle.define([
-    { tag: [t.keyword, t.operatorKeyword], color: isDark ? "#818cf8" : "#4f46e5", fontWeight: "600" },
+    {
+      tag: [t.keyword, t.controlKeyword, t.definitionKeyword, t.operatorKeyword, t.modifier],
+      color: isDark ? "#a78bfa" : "#6d28d9",
+      fontWeight: "600",
+    },
     { tag: [t.function(t.variableName), t.standard(t.name)], color: isDark ? "#38bdf8" : "#0284c7" },
+    { tag: [t.typeName, t.className], color: isDark ? "#f472b6" : "#be185d" },
     { tag: [t.string, t.special(t.string)], color: isDark ? "#34d399" : "#059669" },
-    { tag: [t.number, t.bool, t.null], color: isDark ? "#fbbf24" : "#d97706" },
-    { tag: [t.comment, t.lineComment, t.blockComment], color: isDark ? "#64748b" : "#64748b", fontStyle: "italic" },
-    { tag: [t.operator, t.punctuation], color: isDark ? "#94a3b8" : "#475569" },
-    { tag: [t.typeName, t.propertyName], color: isDark ? "#c084fc" : "#7c3aed" },
+    { tag: [t.number, t.integer, t.float, t.bool, t.null], color: isDark ? "#fbbf24" : "#b45309" },
+    { tag: [t.special(t.variableName)], color: isDark ? "#fb923c" : "#c2410c" },
+    { tag: [t.comment, t.lineComment, t.blockComment], color: "#64748b", fontStyle: "italic" },
+    { tag: [t.operator, t.punctuation, t.separator], color: isDark ? "#94a3b8" : "#475569" },
+    { tag: [t.bracket, t.paren, t.squareBracket], color: isDark ? "#cbd5e1" : "#334155" },
+    { tag: [t.propertyName], color: isDark ? "#7dd3fc" : "#0369a1" },
   ]);
 
   return [baseTheme, syntaxHighlighting(highlightStyle)];
