@@ -16,6 +16,7 @@ import {
 } from "./lib/api";
 import AppIcon from "./components/ui/AppIcon.vue";
 import AppTooltip from "./components/ui/AppTooltip.vue";
+import AppConfirmDialog from "./components/ui/AppConfirmDialog.vue";
 import AppContextMenu, { type ContextMenuItem } from "./components/ui/AppContextMenu.vue";
 import type { SelectOption } from "./components/ui/AppSelect.vue";
 import QuickSearchModal, { type QuickSearchMode } from "./components/ui/QuickSearchModal.vue";
@@ -30,7 +31,8 @@ import TableDetailsTab from "./features/explorer/TableDetailsTab.vue";
 import QueryTabView from "./features/query/QueryTabView.vue";
 import NotebookPageView from "./features/notebook/NotebookPageView.vue";
 import { useTheme } from "./composables/useTheme";
-import { useWorkspaceLayout, type PanelId } from "./composables/useWorkspaceLayout";
+import { isConnected } from "./composables/useConnectionState";
+import { useWorkspaceLayout, type DockZone, type PanelId } from "./composables/useWorkspaceLayout";
 import { useSchemaCache } from "./features/editor/useSchemaCache";
 import { classifySqlRiskClient } from "./features/editor/sqlStatements";
 
@@ -772,6 +774,14 @@ function closeOtherTabs(keepId: string) {
   activeTabId.value = keepId;
 }
 
+function closeTabsToLeft(id: string) {
+  const idx = tabs.value.findIndex((t) => t.id === id);
+  if (idx <= 0) return;
+  for (const t of tabs.value.slice(0, idx)) {
+    closeTab(t.id);
+  }
+}
+
 function closeTabsToRight(id: string) {
   const idx = tabs.value.findIndex((t) => t.id === id);
   if (idx < 0) return;
@@ -786,34 +796,75 @@ function closeAllTabs() {
   }
 }
 
-const tabMenu = reactive({ open: false, x: 0, y: 0, tabId: "" });
+function closeTableTabsForConnection(connectionId: string) {
+  for (const t of tabs.value.filter(
+    (tab) => tab.connectionId === connectionId && (tab.kind === "table" || tab.kind === "table-details"),
+  )) {
+    closeTab(t.id);
+  }
+}
+
+const tabMenu = reactive({ open: false, x: 0, y: 0, tabId: "", isStrip: false });
 
 const tabMenuItems = computed<ContextMenuItem[]>(() => {
+  if (tabMenu.isStrip) {
+    return [
+      { id: "new-query", label: "New Query", icon: "plus" },
+      { id: "div-strip", label: "", divider: true },
+      { id: "close-all", label: "Close All Tabs", icon: "trash", danger: true, disabled: tabs.value.length === 0 },
+    ];
+  }
   const idx = tabs.value.findIndex((t) => t.id === tabMenu.tabId);
   const hasOthers = tabs.value.length > 1;
+  const hasLeft = idx > 0;
   const hasRight = idx >= 0 && idx < tabs.value.length - 1;
   return [
     { id: "close", label: "Close" },
     { id: "close-others", label: "Close Others", disabled: !hasOthers },
+    { id: "close-left", label: "Close to the Left", disabled: !hasLeft },
     { id: "close-right", label: "Close to the Right", disabled: !hasRight },
-    { id: "close-all", label: "Close All", danger: true, divider: true },
+    { id: "div-copy", label: "", divider: true },
+    { id: "copy-title", label: "Copy Tab Title", icon: "copy" },
+    { id: "div-all", label: "", divider: true },
+    { id: "close-all", label: "Close All", icon: "trash", danger: true },
   ];
 });
 
 function openTabMenu(e: MouseEvent, tabId: string) {
+  tabMenu.isStrip = false;
   tabMenu.tabId = tabId;
   tabMenu.x = e.clientX;
   tabMenu.y = e.clientY;
   tabMenu.open = true;
 }
 
+function openTabStripMenu(e: MouseEvent) {
+  tabMenu.isStrip = true;
+  tabMenu.tabId = "";
+  tabMenu.x = e.clientX;
+  tabMenu.y = e.clientY;
+  tabMenu.open = true;
+}
+
 function handleTabMenuSelect(actionId: string) {
+  if (actionId === "new-query") {
+    createNewQuery();
+    return;
+  }
+  if (actionId === "close-all") {
+    closeAllTabs();
+    return;
+  }
   const id = tabMenu.tabId;
   if (!id) return;
   if (actionId === "close") closeTab(id);
   else if (actionId === "close-others") closeOtherTabs(id);
+  else if (actionId === "close-left") closeTabsToLeft(id);
   else if (actionId === "close-right") closeTabsToRight(id);
-  else if (actionId === "close-all") closeAllTabs();
+  else if (actionId === "copy-title") {
+    const t = tabs.value.find((item) => item.id === id);
+    if (t) void navigator.clipboard?.writeText(t.title).catch(() => undefined);
+  }
 }
 
 async function runQueryTab(overrideSql?: string, confirmedAllowDestructive = false, skipProdPrompt = false) {
@@ -822,6 +873,11 @@ async function runQueryTab(overrideSql?: string, confirmedAllowDestructive = fal
   const cid = tab.connectionId || activeConnectionId.value;
   if (!cid) {
     tab.error = "Select a connection first.";
+    return;
+  }
+  if (!isConnected(cid)) {
+    const connName = connections.value.find((c) => c.id === cid)?.name || "Selected connection";
+    tab.error = `"${connName}" is disconnected. Connect to it in the Connections panel before running queries.`;
     return;
   }
   const sqlToRun = overrideSql ?? tab.sql ?? "";
@@ -1089,11 +1145,26 @@ const dockCommonListeners = {
   dropZone: (z: Parameters<typeof movePanelToZone>[1]) => movePanelToZone(draggingPanelId.value!, z),
   closePanel: togglePanel,
   cycleZone: movePanelToNextZone,
+  moveToZone: ({ id, zone }: { id: PanelId; zone: DockZone }) => movePanelToZone(id, zone),
   registerRef: registerSidebarRef,
   openDrivers: () => { driversDialogOpen.value = true; },
   importExcel: (ev?: { connectionId?: string; database?: string }) => openExcelImport(ev?.connectionId, ev?.database),
   newConnection: () => { editingConn.value = null; connDialogOpen.value = true; },
   editConnection: (c: ConnectionConfig) => { editingConn.value = c; connDialogOpen.value = true; },
+  duplicateConnection: (c: ConnectionConfig) => {
+    editingConn.value = {
+      ...c,
+      id: crypto.randomUUID(),
+      name: `${c.name} (Copy)`,
+      password: "",
+      ssh: c.ssh ? { ...c.ssh, password: "", passphrase: "" } : c.ssh,
+    };
+    connDialogOpen.value = true;
+  },
+  openTools: (payload: { kind: TaskKind; title: string; config: Record<string, unknown> }) => {
+    draftJobFromProgress.value = payload;
+    toolsPopupOpen.value = true;
+  },
   selectConnection: (id: string) => { activeConnectionId.value = id; },
   expandedChange: handleExplorerExpandedChange,
   newQuery: (p?: Parameters<typeof createNewQuery>[0]) => createNewQuery(p),
@@ -1101,6 +1172,7 @@ const dockCommonListeners = {
   openTableDetails: openTableDetailsTab,
   copyTable: handleCopyTable,
   pasteTable: openPasteTable,
+  disconnected: closeTableTabsForConnection,
   refresh,
   openQuery: openSavedQueryTab,
   deleteQuery: deleteSavedQuery,
@@ -1264,6 +1336,7 @@ const dockCommonListeners = {
                 aria-label="Open workspace tabs"
                 class="flex-1 min-w-0 h-full flex items-center gap-1 overflow-x-auto overflow-y-hidden dbn-no-scrollbar"
                 @wheel.prevent="handleTabStripWheel"
+                @contextmenu.prevent="openTabStripMenu($event)"
               >
                 <div
                   v-for="tab in tabs"
@@ -1282,7 +1355,7 @@ const dockCommonListeners = {
                   @drop="onTabDrop($event, tab.id)"
                   @dragend="onTabDragEnd"
                   @auxclick.middle.prevent="closeTab(tab.id)"
-                  @contextmenu.prevent="openTabMenu($event, tab.id)"
+                  @contextmenu.prevent.stop="openTabMenu($event, tab.id)"
                 >
                   <span
                     v-if="tabDropTarget?.id === tab.id"
@@ -1644,6 +1717,7 @@ const dockCommonListeners = {
       @select="handleTabMenuSelect"
     />
     <ShortcutsModal :open="shortcutsDialogOpen" @close="shortcutsDialogOpen = false" />
+    <AppConfirmDialog />
     <AppTooltip />
   </div>
 </template>

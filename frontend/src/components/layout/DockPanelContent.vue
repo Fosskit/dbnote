@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import type { ConnectionConfig, ConnectionGroup, SavedQuery, SnapshotSummary } from "../../lib/api";
+import type { ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
+import type { ConnectionConfig, ConnectionGroup, SavedQuery, SnapshotSummary, TaskKind } from "../../lib/api";
 import type { PanelId, DockZone, PanelPlacement } from "../../composables/useWorkspaceLayout";
 import DockPanelHost from "./DockPanelHost.vue";
 import PanelHeaderActions from "./PanelHeaderActions.vue";
@@ -33,12 +34,15 @@ const emit = defineEmits<{
   dropZone: [zone: DockZone];
   closePanel: [panelId: PanelId];
   cycleZone: [panelId: PanelId];
+  moveToZone: [payload: { id: PanelId; zone: DockZone }];
   resize: [size: number];
   registerRef: [kind: "explorer" | "notebooks" | "sql-files" | "active-connections" | "snapshots", el: unknown];
   openDrivers: [];
   importExcel: [payload?: { connectionId: string; database?: string }];
   newConnection: [];
   editConnection: [conn: ConnectionConfig];
+  duplicateConnection: [conn: ConnectionConfig];
+  openTools: [payload: { kind: TaskKind; title: string; config: Record<string, unknown> }];
   selectConnection: [connectionId: string];
   expandedChange: [payload: { conns: string[]; dbs: string[] }];
   newQuery: [payload?: { connectionId: string; database?: string }];
@@ -46,6 +50,7 @@ const emit = defineEmits<{
   openTableDetails: [payload: { connectionId: string; database?: string; tableName: string; subTab?: "columns" | "indexes" | "fks" | "triggers" | "ddl" }];
   copyTable: [payload: { connectionId: string; database?: string; tableName: string }];
   pasteTable: [payload: { targetConnectionId: string; targetDatabase?: string }];
+  disconnected: [connectionId: string];
   refresh: [];
   openQuery: [query: SavedQuery];
   deleteQuery: [id: string];
@@ -60,6 +65,40 @@ const notebooksRef = ref<InstanceType<typeof NotebooksSidebar> | null>(null);
 const sqlFilesRef = ref<InstanceType<typeof SqlFilesSidebar> | null>(null);
 const activeConnectionsRef = ref<InstanceType<typeof ActiveConnectionsPanel> | null>(null);
 const snapshotsRef = ref<InstanceType<typeof SnapshotsSidebar> | null>(null);
+
+const panelQuickActions: Partial<Record<PanelId, ContextMenuItem[]>> = {
+  explorer: [
+    { id: "new-connection", label: "New Connection", icon: "plus" },
+    { id: "new-group", label: "New Connection Group", icon: "folder-plus" },
+    { id: "import-excel", label: "Import Excel...", icon: "sql-files" },
+    { id: "open-drivers", label: "Driver Manager", icon: "drivers" },
+  ],
+  queries: [{ id: "new-query", label: "New Query", icon: "plus" }],
+  notebooks: [{ id: "new-notebook", label: "New Notebook", icon: "folder-plus" }],
+  "sql-files": [
+    { id: "new-sql-file", label: "New SQL File", icon: "plus" },
+    { id: "new-sql-folder", label: "New Folder", icon: "folder-plus" },
+    { id: "attach-folder", label: "Attach Folder...", icon: "link" },
+    { id: "refresh-sql-files", label: "Refresh Files", icon: "refresh" },
+  ],
+  "active-connections": [{ id: "refresh-active-connections", label: "Refresh Active Sessions", icon: "refresh" }],
+  snapshots: [{ id: "refresh-snapshots", label: "Refresh Snapshots", icon: "refresh" }],
+};
+
+function handleHeaderAction({ actionId }: { panelId: PanelId; actionId: string }) {
+  if (actionId === "open-drivers") emit("openDrivers");
+  else if (actionId === "import-excel") emit("importExcel");
+  else if (actionId === "new-group") explorerRef.value?.toggleNewGroup();
+  else if (actionId === "new-connection") emit("newConnection");
+  else if (actionId === "new-query") emit("newQuery");
+  else if (actionId === "new-notebook") notebooksRef.value?.toggleCreateNotebook();
+  else if (actionId === "attach-folder") sqlFilesRef.value?.attachFolder();
+  else if (actionId === "new-sql-folder") sqlFilesRef.value?.toggleCreate("folder");
+  else if (actionId === "new-sql-file") sqlFilesRef.value?.toggleCreate("file");
+  else if (actionId === "refresh-sql-files") sqlFilesRef.value?.refresh();
+  else if (actionId === "refresh-active-connections") activeConnectionsRef.value?.refresh();
+  else if (actionId === "refresh-snapshots") snapshotsRef.value?.refresh();
+}
 </script>
 
 <template>
@@ -69,11 +108,14 @@ const snapshotsRef = ref<InstanceType<typeof SnapshotsSidebar> | null>(null);
     :panels="panels"
     :size="size"
     :dragging-panel-id="draggingPanelId"
+    :panel-quick-actions="panelQuickActions"
     @start-drag="emit('startDrag', $event)"
     @end-drag="emit('endDrag')"
     @drop-zone="emit('dropZone', $event)"
     @close-panel="emit('closePanel', $event)"
     @cycle-zone="emit('cycleZone', $event)"
+    @move-to-zone="emit('moveToZone', $event)"
+    @header-action="handleHeaderAction"
     @resize="emit('resize', $event)"
   >
     <template #actions="{ panelId }">
@@ -107,6 +149,8 @@ const snapshotsRef = ref<InstanceType<typeof SnapshotsSidebar> | null>(null);
         @select-connection="emit('selectConnection', $event)"
         @new-connection="emit('newConnection')"
         @edit-connection="emit('editConnection', $event)"
+        @duplicate-connection="emit('duplicateConnection', $event)"
+        @open-tools="emit('openTools', $event)"
         @open-drivers="emit('openDrivers')"
         @import-excel="emit('importExcel', $event)"
         @new-query="emit('newQuery', $event)"
@@ -114,6 +158,7 @@ const snapshotsRef = ref<InstanceType<typeof SnapshotsSidebar> | null>(null);
         @open-table-details="emit('openTableDetails', $event)"
         @copy-table="emit('copyTable', $event)"
         @paste-table="emit('pasteTable', $event)"
+        @disconnected="emit('disconnected', $event)"
         @refresh="emit('refresh')"
       />
       <QueriesSidebar
@@ -141,6 +186,7 @@ const snapshotsRef = ref<InstanceType<typeof SnapshotsSidebar> | null>(null);
       <ActiveConnectionsPanel
         v-else-if="panelId === 'active-connections'"
         :ref="(el) => { activeConnectionsRef = el as any; if (el) emit('registerRef', 'active-connections', el); }"
+        @disconnected="emit('disconnected', $event)"
       />
       <SnapshotsSidebar
         v-else-if="panelId === 'snapshots'"
