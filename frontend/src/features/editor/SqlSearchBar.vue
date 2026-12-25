@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { nextTick, ref } from "vue";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ListChecks, Replace, ReplaceAll, X } from "lucide-vue-next";
 
 const props = defineProps<{
@@ -70,6 +70,17 @@ function onReplaceKeydown(e: KeyboardEvent) {
   }
 }
 
+function onBarKeydown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+    const k = e.key.toLowerCase();
+    if (k === "r" || k === "h") {
+      e.preventDefault();
+      emit("update:showReplace", true);
+      void nextTick(() => focusReplace());
+    }
+  }
+}
+
 defineExpose({ focusFind, focusReplace });
 </script>
 
@@ -79,6 +90,7 @@ defineExpose({ focusFind, focusReplace });
     role="search"
     aria-label="Find and replace"
     class="border-b dbn-border dbn-elevated px-2.5 py-1.5 text-xs space-y-1.5 flex-shrink-0"
+    @keydown="onBarKeydown"
   >
     <!-- Find Row -->
     <div class="flex flex-wrap items-center gap-1.5">
@@ -86,7 +98,7 @@ defineExpose({ focusFind, focusReplace });
         type="button"
         aria-label="Toggle replace"
         :aria-expanded="showReplace"
-        title="Toggle Replace (Ctrl+H)"
+        title="Toggle Replace (Ctrl+H / Ctrl+R)"
         class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover"
         @click="emit('update:showReplace', !showReplace)"
       >

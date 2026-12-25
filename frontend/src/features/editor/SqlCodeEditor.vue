@@ -457,6 +457,14 @@ onMounted(() => {
           },
         },
         {
+          key: "Mod-r",
+          preventDefault: true,
+          run: () => {
+            openFind(true);
+            return true;
+          },
+        },
+        {
           key: "F3",
           preventDefault: true,
           run: (v) => findNext(v),
@@ -564,6 +572,14 @@ function focusEditor() {
   view?.focus();
 }
 
+function onHostClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null;
+  if (!target) return;
+  if (target === hostRef.value || target.classList.contains("cm-scroller")) {
+    view?.focus();
+  }
+}
+
 defineExpose({
   format: handleFormat,
   runAtCursor: runAtCursorOrSelection,
@@ -661,7 +677,7 @@ defineExpose({
       ref="hostRef"
       class="w-full flex-1 overflow-auto cursor-text"
       :style="{ minHeight }"
-      @click.self="focusEditor"
+      @click="onHostClick"
     />
   </div>
 </template>

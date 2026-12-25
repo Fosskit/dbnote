@@ -18,12 +18,13 @@ export function createSqlEditorTheme(mode: ThemeMode) {
       },
       ".cm-scroller": {
         minHeight: "inherit",
+        height: "100%",
         overflow: "auto",
       },
       ".cm-content": {
         caretColor: "var(--dbn-accent)",
         padding: "8px 0",
-        minHeight: "inherit",
+        minHeight: "100%",
         cursor: "text",
       },
       ".cm-cursor, .cm-dropCursor": {
