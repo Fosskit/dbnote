@@ -45,7 +45,7 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
     data-nav-item
     tabindex="-1"
     :data-nav-active="active ? 'true' : undefined"
-    class="group flex items-center justify-between h-6 px-1.5 rounded border border-transparent cursor-pointer transition-colors"
+    class="group flex items-center justify-between h-6 px-1.5 rounded border border-transparent cursor-pointer"
     :class="active ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
     @click="emit('open-table')"
     @contextmenu.prevent.stop="emit('context-menu-table', $event)"

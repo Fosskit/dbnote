@@ -32,6 +32,7 @@ const menuRef = ref<HTMLElement | null>(null);
 const subRef = ref<HTMLElement | null>(null);
 const clampedPos = ref({ left: 0, top: 0 });
 const activeSubItem = ref<ContextMenuItem | null>(null);
+const activeSubParentIdx = ref<number | null>(null);
 const subPos = ref({ left: 0, top: 0 });
 let subCloseTimer: ReturnType<typeof setTimeout> | null = null;
 let registration: ContextMenuRegistration | null = null;
@@ -47,6 +48,7 @@ function scheduleSubClose() {
   clearSubCloseTimer();
   subCloseTimer = setTimeout(() => {
     activeSubItem.value = null;
+    activeSubParentIdx.value = null;
   }, 150);
 }
 
@@ -75,9 +77,11 @@ async function openSubmenu(item: ContextMenuItem, rowEl: HTMLElement | null) {
   clearSubCloseTimer();
   if (!item.children?.length || item.disabled || !rowEl) {
     activeSubItem.value = null;
+    activeSubParentIdx.value = null;
     return;
   }
   activeSubItem.value = item;
+  activeSubParentIdx.value = rowEl.dataset.menuIdx ? Number(rowEl.dataset.menuIdx) : null;
   const rowRect = rowEl.getBoundingClientRect();
   const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
   const vh = typeof window !== "undefined" ? window.innerHeight : 800;
@@ -124,12 +128,22 @@ function handleGlobalMouseDown(ev: PointerEvent) {
   emit("close");
 }
 
+function focusSubParentOrFirst() {
+  const parentBtn =
+    activeSubParentIdx.value !== null
+      ? menuRef.value?.querySelector<HTMLButtonElement>(`[role="menuitem"][data-menu-idx="${activeSubParentIdx.value}"]:not(:disabled)`)
+      : null;
+  (parentBtn ?? menuRef.value?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'))?.focus();
+}
+
 function handleGlobalKeyDown(ev: KeyboardEvent) {
   if (!props.open) return;
   if (ev.key === "Escape") {
     ev.preventDefault();
     if (activeSubItem.value) {
       activeSubItem.value = null;
+      focusSubParentOrFirst();
+      activeSubParentIdx.value = null;
       return;
     }
     emit("close");
@@ -158,7 +172,8 @@ function handleGlobalKeyDown(ev: KeyboardEvent) {
   } else if (ev.key === "ArrowLeft" && subRef.value?.contains(document.activeElement)) {
     ev.preventDefault();
     activeSubItem.value = null;
-    menuRef.value?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    focusSubParentOrFirst();
+    activeSubParentIdx.value = null;
   } else if (ev.key === "Home") {
     ev.preventDefault();
     items[0].focus();
@@ -174,12 +189,14 @@ watch(
     if (!isOpen) {
       clearSubCloseTimer();
       activeSubItem.value = null;
+      activeSubParentIdx.value = null;
       registration?.setOpen(false);
       return;
     }
     registration?.activate();
     clampedPos.value = fallbackPos.value;
     activeSubItem.value = null;
+    activeSubParentIdx.value = null;
     await nextTick();
     updateClampedPosition();
     const first = menuRef.value?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
@@ -209,7 +226,7 @@ onBeforeUnmount(() => {
       ref="menuRef"
       role="menu"
       data-dbn-context-menu
-      class="fixed z-[100] min-w-[205px] max-w-[280px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-lg border dbn-border dbn-elevated shadow-2xl py-1 text-xs select-none"
+      class="fixed z-[100] min-w-[205px] max-w-[280px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-lg border dbn-border dbn-elevated shadow-2xl py-1 px-1 text-xs select-none"
       :style="{ left: `${clampedPos.left}px`, top: `${clampedPos.top}px` }"
       @contextmenu.prevent
     >
@@ -223,7 +240,7 @@ onBeforeUnmount(() => {
           :aria-haspopup="item.children?.length ? 'menu' : undefined"
           :aria-expanded="item.children?.length ? activeSubItem?.id === item.id : undefined"
           :disabled="item.disabled"
-          class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left dbn-hover disabled:opacity-40"
+          class="w-full px-2.5 py-1.5 rounded flex items-center justify-between gap-2 text-left dbn-hover disabled:opacity-40"
           :class="item.danger ? 'dbn-text-danger' : ''"
           @pointerenter="handleItemPointerEnter(item, $event)"
           @click="handleItemClick(item, $event)"
@@ -246,7 +263,7 @@ onBeforeUnmount(() => {
       ref="subRef"
       role="menu"
       data-dbn-context-menu
-      class="fixed z-[101] min-w-[180px] max-w-[260px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-lg border dbn-border dbn-elevated shadow-2xl py-1 text-xs select-none"
+      class="fixed z-[101] min-w-[180px] max-w-[260px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-lg border dbn-border dbn-elevated shadow-2xl py-1 px-1 text-xs select-none"
       :style="{ left: `${subPos.left}px`, top: `${subPos.top}px` }"
       @pointerenter="clearSubCloseTimer()"
       @pointerleave="scheduleSubClose()"
@@ -259,7 +276,7 @@ onBeforeUnmount(() => {
           type="button"
           role="menuitem"
           :disabled="sub.disabled"
-          class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left dbn-hover disabled:opacity-40"
+          class="w-full px-2.5 py-1.5 rounded flex items-center justify-between gap-2 text-left dbn-hover disabled:opacity-40"
           :class="sub.danger ? 'dbn-text-danger' : ''"
           @click="handleSubItemClick(sub)"
         >
