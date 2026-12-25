@@ -1,44 +1,15 @@
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
-import os
-from pathlib import Path
-from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException
 
 from api.deps import (
-    DATA_DIR,
     _conn_store,
-    _driver_manager,
     _job_manager,
-    _notebook_store,
-    _query_service,
-    _query_store,
-    _require_conn,
-    _sql_file_store,
-    _task_store,
-    _tx_manager,
-    _workspace_store,
 )
-from core.tool_runners import (
-    execute_saved_task,
-    execute_task_list,
-    run_backup_tool,
-    run_dump_tool,
-    run_export_tool,
-    run_multi_transfer,
-)
-from core.updater import apply_downloaded_update, check_for_update, download_update_installer, get_system_info
 from drivers import (
-    MAX_CONCURRENT_PER_CONNECTION,
-    DriverNotInstalledError,
-    cancel_queries_for_connection,
-    list_active_leases,
     stream_transfer_table,
-    test_connection,
     with_driver,
 )
 from formats.excel_import import (
@@ -48,64 +19,16 @@ from formats.excel_import import (
     sanitize_sql_identifier,
 )
 from models import (
-    ActiveConnectionsSnapshot,
-    ActiveSessionEntry,
-    AttachedFolder,
-    BackupToolRequest,
-    BackgroundJob,
-    CancelQueryRequest,
-    ConnectionConfig,
-    ConnectionGroup,
-    ConnectionPoolSummary,
-    ConnectionSchemaCache,
-    ConnectionTestResult,
-    ContentSearchMatch,
-    DriverKind,
-    DriverManifest,
-    DriverStatus,
-    DumpToolRequest,
     ExcelColumnSuggestion,
     ExcelImportRequest,
     ExcelImportResult,
     ExcelPreviewRequest,
     ExcelPreviewResponse,
-    ExportToolRequest,
     InferColumnsRequest,
-    MultiTransferRequest,
-    NotebookLibrary,
-    NotebookMeta,
-    NotebookPage,
-    NotebookSnapshot,
-    NotebookSnapshotMeta,
-    NotebookSnapshotPage,
-    QueryRequest,
-    QueryResult,
     RowsTransferRequest,
-    SavedQuery,
-    SavedTask,
-    SavedTaskCreate,
-    SavedTaskUpdate,
-    SnapshotSummary,
-    SqlDiagnostic,
-    SqlFileNode,
-    SqlTextRequest,
-    TableAlterRequest,
-    TableColumnInfo,
-    TableDetails,
-    TableMutationRequest,
-    TableMutationResult,
-    TableRowsPage,
     TableTransferRequest,
-    TaskList,
-    TaskListCreate,
-    TaskListUpdate,
-    TaskRunRequest,
-    ToolRunResult,
-    TransactionStatus,
     TransferResult,
-    WorkspaceState,
 )
-from sql import format_sql, validate_sql_syntax
 
 router = APIRouter()
 
@@ -127,6 +50,8 @@ async def execute_excel_import(req: ExcelImportRequest) -> ExcelImportResult:
         raise HTTPException(status_code=404, detail="Connection not found")
     if conn.read_only:
         raise HTTPException(status_code=403, detail="Connection is read-only; Excel import is blocked.")
+    if conn.environment == "prod" and not req.allow_destructive:
+        raise HTTPException(status_code=403, detail="Target connection is Production. Confirm execution first.")
     if req.mode == "create":
         indices = [c.source_index for c in req.new_columns if c.include and c.target_name.strip()]
     else:
@@ -211,6 +136,8 @@ async def transfer_rows_endpoint(req: RowsTransferRequest) -> TransferResult:
         raise HTTPException(status_code=404, detail="Target connection not found")
     if conn.read_only:
         raise HTTPException(status_code=403, detail="Target connection is read-only.")
+    if conn.environment == "prod" and not req.allow_destructive:
+        raise HTTPException(status_code=403, detail="Target connection is Production. Confirm execution first.")
 
     is_create = req.strategy in ("create", "drop_create")
     indices = (
@@ -269,6 +196,8 @@ async def transfer_table_endpoint(req: TableTransferRequest) -> TransferResult:
         raise HTTPException(status_code=404, detail="Target connection not found")
     if tgt_conn.read_only:
         raise HTTPException(status_code=403, detail="Target connection is read-only.")
+    if tgt_conn.environment == "prod" and not req.allow_destructive:
+        raise HTTPException(status_code=403, detail="Target connection is Production. Confirm execution first.")
 
     is_create = req.strategy in ("create", "drop_create")
     indices = (

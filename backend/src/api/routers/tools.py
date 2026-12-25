@@ -2,26 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException
 
 from api.deps import (
-    DATA_DIR,
-    _conn_store,
-    _driver_manager,
     _job_manager,
-    _notebook_store,
-    _query_service,
-    _query_store,
     _require_conn,
-    _sql_file_store,
     _task_store,
-    _tx_manager,
-    _workspace_store,
 )
 from core.tool_runners import (
     execute_saved_task,
@@ -31,81 +20,20 @@ from core.tool_runners import (
     run_export_tool,
     run_multi_transfer,
 )
-from core.updater import apply_downloaded_update, check_for_update, download_update_installer, get_system_info
-from drivers import (
-    MAX_CONCURRENT_PER_CONNECTION,
-    DriverNotInstalledError,
-    cancel_queries_for_connection,
-    list_active_leases,
-    stream_transfer_table,
-    test_connection,
-    with_driver,
-)
-from formats.excel_import import (
-    infer_column_type,
-    preview_excel,
-    read_excel_rows_for_import,
-    sanitize_sql_identifier,
-)
 from models import (
-    ActiveConnectionsSnapshot,
-    ActiveSessionEntry,
-    AttachedFolder,
     BackupToolRequest,
-    BackgroundJob,
-    CancelQueryRequest,
-    ConnectionConfig,
-    ConnectionGroup,
-    ConnectionPoolSummary,
-    ConnectionSchemaCache,
-    ConnectionTestResult,
-    ContentSearchMatch,
-    DriverKind,
-    DriverManifest,
-    DriverStatus,
     DumpToolRequest,
-    ExcelColumnSuggestion,
-    ExcelImportRequest,
-    ExcelImportResult,
-    ExcelPreviewRequest,
-    ExcelPreviewResponse,
     ExportToolRequest,
-    InferColumnsRequest,
     MultiTransferRequest,
-    NotebookLibrary,
-    NotebookMeta,
-    NotebookPage,
-    NotebookSnapshot,
-    NotebookSnapshotMeta,
-    NotebookSnapshotPage,
-    QueryRequest,
-    QueryResult,
-    RowsTransferRequest,
-    SavedQuery,
     SavedTask,
     SavedTaskCreate,
     SavedTaskUpdate,
-    SnapshotSummary,
-    SqlDiagnostic,
-    SqlFileNode,
-    SqlTextRequest,
-    TableAlterRequest,
-    TableColumnInfo,
-    TableDetails,
-    TableMutationRequest,
-    TableMutationResult,
-    TableRowsPage,
-    TableTransferRequest,
     TaskList,
     TaskListCreate,
     TaskListUpdate,
     TaskRunRequest,
     ToolRunResult,
-    TransactionStatus,
-    TransferResult,
-    WorkspaceState,
 )
-from sql import format_sql, validate_sql_syntax
 
 router = APIRouter()
 
@@ -411,21 +339,44 @@ def _is_schedule_due(cfg: Any, last_run_at: str | None, now_local: dt.datetime, 
     return False
 
 
+_running_scheduled: set[str] = set()
+
+
+async def _run_scheduled_item(key: str, coro_factory) -> None:
+    if key in _running_scheduled:
+        return
+    _running_scheduled.add(key)
+    try:
+        await coro_factory()
+    except Exception:
+        pass
+    finally:
+        _running_scheduled.discard(key)
+
+
 async def _auto_execute_loop() -> None:
     # Run startup-enabled tasks/task-lists once after a short delay
     await asyncio.sleep(3)
     for task in _task_store.list_tasks():
         if task.auto_execute.enabled and task.auto_execute.schedule_type == "startup":
-            try:
-                await execute_saved_task(task, _require_conn, _job_manager, _task_store, allow_destructive=False)
-            except Exception:
-                pass
+            asyncio.create_task(
+                _run_scheduled_item(
+                    f"task:{task.id}",
+                    lambda t=task: execute_saved_task(
+                        t, _require_conn, _job_manager, _task_store, allow_destructive=False
+                    ),
+                )
+            )
     for tl in _task_store.list_task_lists():
         if tl.auto_execute.enabled and tl.auto_execute.schedule_type == "startup":
-            try:
-                await execute_task_list(tl, _require_conn, _job_manager, _task_store, allow_destructive=False)
-            except Exception:
-                pass
+            asyncio.create_task(
+                _run_scheduled_item(
+                    f"list:{tl.id}",
+                    lambda l=tl: execute_task_list(
+                        l, _require_conn, _job_manager, _task_store, allow_destructive=False
+                    ),
+                )
+            )
 
     # Periodic schedule check (every 20s so minute-precision cron/calendar schedules never miss)
     while True:
@@ -434,15 +385,23 @@ async def _auto_execute_loop() -> None:
         now_local = dt.datetime.now().astimezone()
         for task in _task_store.list_tasks():
             if _is_schedule_due(task.auto_execute, task.last_run_at, now_local, now_utc):
-                try:
-                    await execute_saved_task(task, _require_conn, _job_manager, _task_store, allow_destructive=False)
-                except Exception:
-                    pass
+                asyncio.create_task(
+                    _run_scheduled_item(
+                        f"task:{task.id}",
+                        lambda t=task: execute_saved_task(
+                            t, _require_conn, _job_manager, _task_store, allow_destructive=False
+                        ),
+                    )
+                )
         for tl in _task_store.list_task_lists():
             if _is_schedule_due(tl.auto_execute, tl.last_run_at, now_local, now_utc):
-                try:
-                    await execute_task_list(tl, _require_conn, _job_manager, _task_store, allow_destructive=False)
-                except Exception:
-                    pass
+                asyncio.create_task(
+                    _run_scheduled_item(
+                        f"list:{tl.id}",
+                        lambda l=tl: execute_task_list(
+                            l, _require_conn, _job_manager, _task_store, allow_destructive=False
+                        ),
+                    )
+                )
 
 

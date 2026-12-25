@@ -1,6 +1,26 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { ArrowDown, ArrowUp, Check, Copy, Download, Expand, MessageSquareCode, RefreshCw, RotateCcw, Search, Sparkles, Square, WrapText } from "lucide-vue-next";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  Expand,
+  Loader2,
+  Maximize2,
+  MessageSquareCode,
+  Minimize2,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Square,
+  WrapText,
+  X,
+} from "lucide-vue-next";
 import type { ConnectionConfig, QueryResult, TransactionStatus } from "../../lib/api";
 import AppIcon from "../../components/ui/AppIcon.vue";
 import AppSelect, { type SelectOption } from "../../components/ui/AppSelect.vue";
@@ -40,13 +60,84 @@ const emit = defineEmits<{
   commitTx: [];
   rollbackTx: [];
   exportToTable: [payload: { columns: string[]; rows: any[][]; connectionId: string; database?: string }];
+  clearResult: [];
 }>();
 
 const queryEditorRef = ref<InstanceType<typeof SqlCodeEditor> | null>(null);
+const workbenchRef = ref<HTMLElement | null>(null);
 const resultFilter = ref("");
 const resultSortCol = ref<number | null>(null);
 const resultSortDir = ref<"asc" | "desc">("asc");
+const resultTableWrapRef = ref<HTMLElement | null>(null);
+const resultScrollTop = ref(0);
+const resultViewportHeight = ref(400);
+const RESULT_ROW_HEIGHT = 28;
+const RESULT_OVERSCAN = 20;
 const { getCached: getCachedSchema } = useSchemaCache();
+
+// Split-pane & inspection state
+const resultsHeight = ref(280);
+const resultsMaximized = ref(false);
+const selectedCell = ref<{ row: number; col: string; value: unknown } | null>(null);
+const copiedCell = ref(false);
+const copiedError = ref(false);
+
+let activeMove: ((e: PointerEvent) => void) | null = null;
+let activeUp: (() => void) | null = null;
+
+function stopResultsResize() {
+  if (activeMove) window.removeEventListener("pointermove", activeMove);
+  if (activeUp) {
+    window.removeEventListener("pointerup", activeUp);
+    window.removeEventListener("pointercancel", activeUp);
+    window.removeEventListener("blur", activeUp);
+  }
+  activeMove = null;
+  activeUp = null;
+  document.body.style.userSelect = "";
+}
+
+function clampResultsHeight(next: number): number {
+  const maxH = workbenchRef.value ? Math.max(220, Math.floor(workbenchRef.value.clientHeight * 0.75)) : 560;
+  return Math.max(140, Math.min(maxH, Math.round(next)));
+}
+
+function startResultsResize(event: PointerEvent) {
+  event.preventDefault();
+  const startY = event.clientY;
+  const startH = resultsHeight.value;
+  document.body.style.userSelect = "none";
+
+  activeMove = (moveEvent: PointerEvent) => {
+    const delta = startY - moveEvent.clientY;
+    resultsHeight.value = clampResultsHeight(startH + delta);
+  };
+
+  activeUp = () => {
+    stopResultsResize();
+  };
+
+  window.addEventListener("pointermove", activeMove);
+  window.addEventListener("pointerup", activeUp);
+  window.addEventListener("pointercancel", activeUp);
+  window.addEventListener("blur", activeUp);
+}
+
+function onSeparatorKeydown(event: KeyboardEvent) {
+  if (event.key === "ArrowUp") {
+    event.preventDefault();
+    resultsHeight.value = clampResultsHeight(resultsHeight.value + 24);
+  } else if (event.key === "ArrowDown") {
+    event.preventDefault();
+    resultsHeight.value = clampResultsHeight(resultsHeight.value - 24);
+  }
+}
+
+onBeforeUnmount(() => {
+  stopResultsResize();
+});
+
+const hasResultsPane = computed(() => Boolean(props.tab.running || props.tab.error || props.tab.result));
 
 const activeDatabaseOptions = computed<SelectOption<string>[]>(() => {
   const cid = props.tab.connectionId || props.activeConnectionId;
@@ -80,6 +171,44 @@ const filteredResultRows = computed(() => {
   return rows;
 });
 
+watch(
+  () => [props.tab.result, resultFilter.value] as const,
+  () => {
+    resultScrollTop.value = 0;
+    selectedCell.value = null;
+    if (resultTableWrapRef.value) resultTableWrapRef.value.scrollTop = 0;
+  },
+);
+
+watch(
+  () => props.tab.id,
+  () => {
+    resultsMaximized.value = false;
+    selectedCell.value = null;
+  },
+);
+
+const virtualResult = computed(() => {
+  const rows = filteredResultRows.value;
+  const total = rows.length;
+  const start = Math.max(0, Math.floor(resultScrollTop.value / RESULT_ROW_HEIGHT) - RESULT_OVERSCAN);
+  const visibleCount = Math.ceil(resultViewportHeight.value / RESULT_ROW_HEIGHT) + RESULT_OVERSCAN * 2;
+  const end = Math.min(total, start + visibleCount);
+  return {
+    rows: rows.slice(start, end),
+    start,
+    topHeight: start * RESULT_ROW_HEIGHT,
+    bottomHeight: Math.max(0, (total - end) * RESULT_ROW_HEIGHT),
+  };
+});
+
+function onResultTableScroll(ev: Event) {
+  const el = ev.target as HTMLElement | null;
+  if (!el) return;
+  resultScrollTop.value = el.scrollTop;
+  if (el.clientHeight > 0) resultViewportHeight.value = el.clientHeight;
+}
+
 function toggleResultSort(colIdx: number) {
   if (resultSortCol.value === colIdx) {
     resultSortDir.value = resultSortDir.value === "asc" ? "desc" : "asc";
@@ -87,6 +216,44 @@ function toggleResultSort(colIdx: number) {
     resultSortCol.value = colIdx;
     resultSortDir.value = "asc";
   }
+}
+
+function isNumericCell(val: unknown): boolean {
+  if (typeof val === "number") return Number.isFinite(val);
+  return false;
+}
+
+function selectCell(rowIdx: number, colName: string, value: unknown) {
+  selectedCell.value = { row: rowIdx + 1, col: colName, value };
+  copiedCell.value = false;
+}
+
+async function copySelectedCell() {
+  if (!selectedCell.value) return;
+  const text = selectedCell.value.value === null || selectedCell.value.value === undefined
+    ? "NULL"
+    : String(selectedCell.value.value);
+  await navigator.clipboard?.writeText(text).catch(() => undefined);
+  copiedCell.value = true;
+  setTimeout(() => {
+    copiedCell.value = false;
+  }, 1500);
+}
+
+async function copyErrorText() {
+  if (!props.tab.error) return;
+  await navigator.clipboard?.writeText(props.tab.error).catch(() => undefined);
+  copiedError.value = true;
+  setTimeout(() => {
+    copiedError.value = false;
+  }, 1500);
+}
+
+function closeResults() {
+  resultsMaximized.value = false;
+  selectedCell.value = null;
+  resultFilter.value = "";
+  emit("clearResult");
 }
 
 function exportQueryResult(format: "csv" | "json") {
@@ -122,215 +289,295 @@ function exportQueryResult(format: "csv" | "json") {
 
 <template>
   <div class="flex-1 min-h-0 flex flex-col">
-    <!-- Unified Query Toolbar -->
+    <!-- Refined Two-Zone Workbench Header -->
     <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b dbn-border dbn-panel text-xs flex-shrink-0">
-      <div class="flex items-center gap-2 flex-wrap">
+      <!-- Left: Execution Context -->
+      <div class="flex items-center gap-2 flex-wrap min-w-0">
         <input
           v-if="tab.savedQueryId"
           :value="tab.title"
-          class="rounded-md border dbn-input px-2 py-1 text-xs font-medium w-36 focus:outline-none"
+          aria-label="Query title"
+          class="h-7 rounded border border-transparent hover:border-[var(--dbn-border)] focus:border-[var(--dbn-accent)] bg-transparent focus:bg-[var(--dbn-input)] px-2 text-xs font-semibold w-36 focus:outline-none transition-colors"
           placeholder="Query title..."
           @input="emit('updateTitle', ($event.target as HTMLInputElement).value)"
           @blur="emit('persistTitle')"
         />
-        <div class="flex items-center gap-1.5">
-          <AppIcon name="server" size-class="w-3.5 h-3.5 text-sky-400" />
-          <div class="w-40">
-            <AppSelect
-              :model-value="tab.connectionId"
-              :options="connectionOptions"
-              placeholder="Select server..."
-              @update:model-value="emit('selectServer', String($event))"
-            />
+
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <div class="flex items-center gap-1.5">
+            <AppIcon name="server" size-class="w-3.5 h-3.5 dbn-text-info flex-shrink-0" />
+            <div class="w-40">
+              <AppSelect
+                :model-value="tab.connectionId"
+                :options="connectionOptions"
+                placeholder="Select server..."
+                @update:model-value="emit('selectServer', String($event))"
+              />
+            </div>
+          </div>
+
+          <span class="dbn-muted select-none hidden sm:inline">/</span>
+
+          <div class="flex items-center gap-1.5">
+            <AppIcon name="database" size-class="w-3.5 h-3.5 dbn-text-violet flex-shrink-0" />
+            <div class="w-40">
+              <AppSelect
+                :model-value="tab.database ?? ''"
+                :options="activeDatabaseOptions"
+                placeholder="Select database..."
+                @update:model-value="emit('updateDatabase', String($event) || undefined)"
+              />
+            </div>
           </div>
         </div>
-        <div class="flex items-center gap-1.5">
-          <AppIcon name="database" size-class="w-3.5 h-3.5 text-violet-400" />
-          <div class="w-40">
-            <AppSelect
-              :model-value="tab.database ?? ''"
-              :options="activeDatabaseOptions"
-              placeholder="Select database..."
-              @update:model-value="emit('updateDatabase', String($event) || undefined)"
-            />
-          </div>
-        </div>
+
         <button
           v-if="(tab.connectionId || activeConnectionId) && activeConnection?.driver !== 'redis'"
           type="button"
-          class="inline-flex items-center gap-1 px-2 py-1 rounded border dbn-border dbn-elevated text-[11px] dbn-muted hover:opacity-100"
+          class="h-7 inline-flex items-center gap-1 px-2 rounded dbn-hover text-[11px] dbn-muted hover:text-[var(--dbn-text)] tabular-nums transition-colors"
           title="Refresh cached databases, tables &amp; columns"
           @click="queryEditorRef?.refreshSchema()"
         >
           <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': queryEditorRef?.refreshingSchema }" />
           <span>{{ (queryEditorRef?.cachedTableCount ?? 0) > 0 ? `${queryEditorRef?.cachedTableCount} tables` : "Schema" }}</span>
         </button>
+
         <span
           v-if="activeConnection?.environment === 'prod'"
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[10px] uppercase tracking-wider"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[11px] uppercase tracking-wider"
           title="Connected to PRODUCTION server — write/destructive queries require confirmation"
         >
-          <AppIcon name="shield" size-class="w-3 h-3 text-rose-400" /> PRODUCTION
+          <AppIcon name="shield" size-class="w-3 h-3 dbn-text-danger" /> PRODUCTION
         </span>
       </div>
 
-      <div class="flex items-center gap-1 flex-wrap">
-        <button
-          type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-          title="Find &amp; Replace (Ctrl+F)"
-          @click="queryEditorRef?.openFind()"
-        >
-          <Search class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-          title="Toggle Comment (Ctrl+/)"
-          @click="queryEditorRef?.toggleComment()"
-        >
-          <MessageSquareCode class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-          title="Duplicate Line (Ctrl+D)"
-          @click="queryEditorRef?.duplicateLine()"
-        >
-          <Copy class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-          title="Expand Smart Selection (Alt+Up)"
-          @click="queryEditorRef?.expandSelection()"
-        >
-          <Expand class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-          title="Select Statement (Ctrl+Shift+L)"
-          @click="queryEditorRef?.selectStatement()"
-        >
-          <WrapText class="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          class="p-1.5 rounded border dbn-border dbn-elevated dbn-muted hover:opacity-100"
-          title="Format SQL (Shift+Alt+F)"
-          @click="queryEditorRef?.format()"
-        >
-          <Sparkles class="w-3.5 h-3.5" />
-        </button>
+      <!-- Right: Editor Tools + Transaction + Primary Action -->
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <div class="flex items-center gap-0.5 px-1 py-0.5 rounded-md dbn-surface-subtle border dbn-border">
+          <button
+            type="button"
+            aria-label="Find and Replace"
+            class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)] transition-colors"
+            title="Find &amp; Replace (Ctrl+F / Ctrl+R)"
+            @click="queryEditorRef?.openFind()"
+          >
+            <Search class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Toggle Comment"
+            class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)] transition-colors"
+            title="Toggle Comment (Ctrl+/)"
+            @click="queryEditorRef?.toggleComment()"
+          >
+            <MessageSquareCode class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Duplicate Line"
+            class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)] transition-colors"
+            title="Duplicate Line (Ctrl+D)"
+            @click="queryEditorRef?.duplicateLine()"
+          >
+            <Copy class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Expand Smart Selection"
+            class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)] transition-colors"
+            title="Expand Smart Selection (Alt+Up)"
+            @click="queryEditorRef?.expandSelection()"
+          >
+            <Expand class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Select Statement"
+            class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)] transition-colors"
+            title="Select Statement (Ctrl+Shift+L)"
+            @click="queryEditorRef?.selectStatement()"
+          >
+            <WrapText class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Format SQL"
+            class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)] transition-colors"
+            title="Format SQL (Shift+Alt+F)"
+            @click="queryEditorRef?.format()"
+          >
+            <Sparkles class="w-3.5 h-3.5" />
+          </button>
+        </div>
 
-        <div class="w-px h-4 bg-white/10 mx-1" />
+        <div class="w-px h-4 dbn-divider mx-0.5" />
 
         <button
           type="button"
-          class="px-2 py-1 rounded-md border dbn-border text-[11px]"
-          :class="activeTx?.inTransaction ? 'border-amber-500/60 text-amber-400 bg-amber-950/30' : ''"
+          class="h-7 px-2 rounded border dbn-border text-[11px] dbn-hover transition-colors"
+          :class="activeTx?.inTransaction ? 'dbn-alert-warning font-medium' : 'dbn-muted hover:text-[var(--dbn-text)]'"
+          title="Toggle manual transaction mode"
           @click="emit('toggleTx')"
         >
           Tx: {{ activeTx?.inTransaction ? `Manual (${activeTx.pendingStatements})` : "Auto" }}
         </button>
+
         <template v-if="activeTx?.inTransaction">
           <button
             type="button"
-            class="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1"
+            class="h-7 px-2 rounded dbn-btn-success inline-flex items-center gap-1 text-[11px] font-medium"
             @click="emit('commitTx')"
           >
             <Check class="w-3 h-3" /> Commit
           </button>
           <button
             type="button"
-            class="px-2 py-1 rounded-md border dbn-border inline-flex items-center gap-1"
+            class="h-7 px-2 rounded border dbn-border dbn-hover inline-flex items-center gap-1 text-[11px]"
             @click="emit('rollbackTx')"
           >
             <RotateCcw class="w-3 h-3" /> Rollback
           </button>
         </template>
+
         <button
           type="button"
-          class="px-2.5 py-1 rounded-md border dbn-border inline-flex items-center gap-1"
-          title="Save"
+          class="h-7 px-2.5 rounded border dbn-border dbn-hover inline-flex items-center gap-1 transition-colors"
+          title="Save Query"
           @click="emit('save')"
         >
-          <AppIcon name="save" size-class="w-3.5 h-3.5" /> Save
+          <AppIcon name="save" size-class="w-3.5 h-3.5" />
+          <span>Save</span>
         </button>
+
         <button
           v-if="tab.running"
           type="button"
-          class="px-3 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-medium inline-flex items-center gap-1"
+          class="h-7 px-3 rounded dbn-btn-danger font-medium inline-flex items-center gap-1.5"
           @click="emit('cancel')"
         >
-          <Square class="w-3 h-3 fill-current" /> Cancel
+          <Loader2 class="w-3.5 h-3.5 animate-spin" />
+          <span>Cancel</span>
         </button>
         <button
           v-else
           type="button"
-          class="px-3 py-1 rounded-md dbn-accent-btn font-medium inline-flex items-center gap-1"
+          class="h-7 px-3 rounded dbn-accent-btn font-medium inline-flex items-center gap-1.5"
+          title="Run query (Ctrl+Enter)"
           @click="emit('run')"
         >
-          <AppIcon name="play" size-class="w-3.5 h-3.5" /> Run
+          <AppIcon name="play" size-class="w-3.5 h-3.5" />
+          <span>Run</span>
+          <kbd class="hidden xl:inline text-[11px] font-mono ml-0.5">Ctrl+↵</kbd>
         </button>
       </div>
     </div>
 
-    <div class="flex-1 overflow-auto flex flex-col">
+    <!-- Split Workbench: SQL Editor + Resizable Results Pane -->
+    <div ref="workbenchRef" class="flex-1 min-h-0 flex flex-col overflow-hidden">
       <SqlCodeEditor
+        v-show="!resultsMaximized"
         ref="queryEditorRef"
         :key="tab.id"
+        class="flex-1 min-h-[120px]"
         :model-value="tab.sql ?? ''"
         :connection-id="tab.connectionId || activeConnectionId"
         :database="tab.database"
         :driver="activeConnection?.driver ?? 'sqlite'"
         :show-toolbar="false"
         flush
-        min-height="200px"
+        min-height="120px"
         @update:model-value="emit('updateSql', $event)"
         @run="emit('run', $event)"
         @blur="emit('persistTitle')"
       />
 
-      <div v-if="tab.error || tab.result" class="p-3 space-y-3">
-        <div v-if="tab.error" class="rounded-md border dbn-alert-error px-3 py-2 text-xs">
-          {{ tab.error }}
-        </div>
+      <!-- Horizontal Split Handle -->
+      <div
+        v-if="hasResultsPane && !resultsMaximized"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize results pane"
+        tabindex="0"
+        title="Drag to resize results pane"
+        class="h-1.5 flex-shrink-0 cursor-row-resize touch-none flex items-center justify-center border-t dbn-border dbn-elevated hover:bg-[var(--dbn-accent)]/35 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--dbn-accent)] transition-colors"
+        @pointerdown="startResultsResize"
+        @keydown="onSeparatorKeydown"
+      >
+        <span class="w-8 h-0.5 rounded-full dbn-divider" />
+      </div>
 
-        <div v-if="tab.result" class="border dbn-border rounded-md overflow-hidden dbn-panel flex flex-col">
-          <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b dbn-border dbn-elevated text-[11px]">
-            <div class="flex items-center gap-2">
-              <span class="dbn-muted">
-                {{ filteredResultRows.length.toLocaleString() }} / {{ tab.result.rowCount.toLocaleString() }} rows · {{ tab.result.executionTimeMs }} ms
+      <!-- Flush Results / Execution Pane -->
+      <section
+        v-if="hasResultsPane"
+        aria-label="Query results"
+        :aria-busy="tab.running ? 'true' : 'false'"
+        class="flex-shrink-0 border-t dbn-border dbn-panel flex flex-col min-h-0 overflow-hidden"
+        :style="resultsMaximized ? { flex: '1 1 0%' } : { height: `${resultsHeight}px` }"
+      >
+        <!-- Results Header Bar -->
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b dbn-border dbn-elevated text-[11px] flex-shrink-0">
+          <div class="flex items-center gap-2 min-w-0">
+            <template v-if="tab.running">
+              <Loader2 class="w-3.5 h-3.5 animate-spin dbn-text-info flex-shrink-0" />
+              <span class="font-medium">Running query...</span>
+            </template>
+            <template v-else-if="tab.error">
+              <AlertCircle class="w-3.5 h-3.5 dbn-text-danger flex-shrink-0" />
+              <span class="font-medium dbn-text-danger">Query failed</span>
+            </template>
+            <template v-else-if="tab.result">
+              <CheckCircle2 class="w-3.5 h-3.5 dbn-text-success flex-shrink-0" />
+              <span class="tabular-nums dbn-muted">
+                <strong class="font-medium text-[var(--dbn-text)]">
+                  {{
+                    resultFilter.trim()
+                      ? `${filteredResultRows.length.toLocaleString()} / ${tab.result.rowCount.toLocaleString()}`
+                      : tab.result.rowCount.toLocaleString()
+                  }}
+                </strong>
+                rows · {{ tab.result.executionTimeMs }} ms
               </span>
-              <div v-if="tab.result.columns.length > 0" class="relative w-48">
-                <Search class="w-3 h-3 dbn-muted absolute left-2 top-1.5" />
-                <input
-                  v-model="resultFilter"
-                  class="w-full rounded border dbn-input pl-6 pr-2 py-0.5 text-[11px]"
-                  placeholder="Filter result rows..."
-                />
-              </div>
+            </template>
+
+            <div v-if="tab.result && tab.result.columns.length > 0" class="relative w-48 ml-1">
+              <Search class="w-3 h-3 dbn-muted absolute left-2 top-1.5 pointer-events-none" />
+              <input
+                v-model="resultFilter"
+                aria-label="Filter result rows"
+                class="w-full h-6 rounded border dbn-border dbn-input pl-6 pr-6 text-[11px]"
+                placeholder="Filter rows..."
+              />
+              <button
+                v-if="resultFilter"
+                type="button"
+                aria-label="Clear filter"
+                class="absolute right-0 top-0 w-6 h-6 flex items-center justify-center rounded dbn-muted hover:text-[var(--dbn-text)]"
+                @click="resultFilter = ''"
+              >
+                <X class="w-3 h-3" />
+              </button>
             </div>
-            <div v-if="tab.result.columns.length > 0" class="flex items-center gap-1.5">
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <template v-if="tab.result && tab.result.columns.length > 0">
               <button
                 type="button"
-                class="px-2 py-0.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1 hover:opacity-90"
+                class="min-h-6 px-2 py-0.5 rounded border dbn-border dbn-panel dbn-hover inline-flex items-center gap-1"
                 @click="exportQueryResult('csv')"
               >
                 <Download class="w-3 h-3" /> CSV
               </button>
               <button
                 type="button"
-                class="px-2 py-0.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1 hover:opacity-90"
+                class="min-h-6 px-2 py-0.5 rounded border dbn-border dbn-panel dbn-hover inline-flex items-center gap-1"
                 @click="exportQueryResult('json')"
               >
                 <Download class="w-3 h-3" /> JSON
               </button>
               <button
                 type="button"
-                class="px-2 py-0.5 rounded border dbn-border dbn-panel inline-flex items-center gap-1 hover:opacity-90"
+                class="min-h-6 px-2 py-0.5 rounded border dbn-border dbn-panel dbn-hover inline-flex items-center gap-1"
                 @click="
                   emit('exportToTable', {
                     columns: tab.result.columns,
@@ -340,41 +587,160 @@ function exportQueryResult(format: "csv" | "json") {
                   })
                 "
               >
-                <AppIcon name="database" size-class="w-3 h-3 text-sky-400" /> Export to Table
+                <AppIcon name="database" size-class="w-3 h-3 dbn-text-info" /> Export to Table
               </button>
-            </div>
+            </template>
+
+            <button
+              type="button"
+              :aria-label="resultsMaximized ? 'Restore results pane' : 'Maximize results pane'"
+              :title="resultsMaximized ? 'Restore results pane' : 'Maximize results pane'"
+              class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)]"
+              @click="resultsMaximized = !resultsMaximized"
+            >
+              <Minimize2 v-if="resultsMaximized" class="w-3.5 h-3.5" />
+              <Maximize2 v-else class="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              v-if="!tab.running"
+              type="button"
+              aria-label="Close query results"
+              title="Close results"
+              class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-danger)]"
+              @click="closeResults"
+            >
+              <X class="w-3.5 h-3.5" />
+            </button>
           </div>
-          <div class="overflow-auto">
+        </div>
+
+        <!-- Error Body -->
+        <div v-if="tab.error" class="flex-1 overflow-auto p-3">
+          <div class="rounded-md border dbn-alert-error p-3 flex items-start justify-between gap-3 text-xs">
+            <div class="flex items-start gap-2 min-w-0">
+              <AlertCircle class="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <pre class="font-mono whitespace-pre-wrap break-words select-text">{{ tab.error }}</pre>
+            </div>
+            <button
+              type="button"
+              class="min-h-6 px-2 py-0.5 rounded border border-current/30 hover:opacity-85 text-[11px] flex-shrink-0 inline-flex items-center gap-1"
+              @click="copyErrorText"
+            >
+              <Copy class="w-3 h-3" />
+              <span>{{ copiedError ? "Copied" : "Copy" }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Running Placeholder -->
+        <div v-else-if="tab.running && !tab.result" class="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-xs dbn-muted">
+          <Loader2 class="w-5 h-5 animate-spin dbn-text-info" />
+          <span>Executing query against {{ activeConnection?.name || "server" }}...</span>
+        </div>
+
+        <!-- Virtualized Result Grid -->
+        <template v-else-if="tab.result">
+          <div
+            ref="resultTableWrapRef"
+            class="flex-1 min-h-0 overflow-auto scroll-pt-8"
+            @scroll.passive="onResultTableScroll"
+          >
             <table v-if="tab.result.columns.length > 0" class="w-full text-xs border-collapse">
-              <thead class="sticky top-0 dbn-elevated border-b dbn-border">
+              <thead class="sticky top-0 dbn-elevated border-b dbn-border z-10">
                 <tr>
+                  <th class="w-12 px-2.5 py-1.5 text-right font-mono text-[11px] dbn-muted border-r dbn-border select-none">
+                    #
+                  </th>
                   <th
                     v-for="(col, cIdx) in tab.result.columns"
                     :key="col"
-                    class="px-3 py-1.5 text-left font-medium border-r dbn-border cursor-pointer hover:opacity-80"
+                    :aria-sort="resultSortCol === cIdx ? (resultSortDir === 'asc' ? 'ascending' : 'descending') : 'none'"
+                    class="px-3 py-1.5 text-left font-medium border-r dbn-border cursor-pointer dbn-hover select-none whitespace-nowrap"
                     @click="toggleResultSort(cIdx)"
                   >
                     <span class="inline-flex items-center gap-1">
                       <span>{{ col }}</span>
-                      <ArrowUp v-if="resultSortCol === cIdx && resultSortDir === 'asc'" class="w-3 h-3" />
-                      <ArrowDown v-else-if="resultSortCol === cIdx && resultSortDir === 'desc'" class="w-3 h-3" />
+                      <ArrowUp v-if="resultSortCol === cIdx && resultSortDir === 'asc'" class="w-3 h-3 dbn-text-info" />
+                      <ArrowDown v-else-if="resultSortCol === cIdx && resultSortDir === 'desc'" class="w-3 h-3 dbn-text-info" />
                     </span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(row, idx) in filteredResultRows" :key="idx" class="border-b dbn-border">
-                  <td v-for="(cell, cIdx) in row" :key="cIdx" class="px-3 py-1 font-mono border-r dbn-border">
-                    {{ cell === null || cell === undefined ? "NULL" : cell }}
+                <tr v-if="virtualResult.topHeight > 0" aria-hidden="true">
+                  <td :colspan="tab.result.columns.length + 1" :style="{ height: `${virtualResult.topHeight}px`, padding: 0, border: 0 }" />
+                </tr>
+                <tr
+                  v-for="(row, idx) in virtualResult.rows"
+                  :key="virtualResult.start + idx"
+                  class="h-7 border-b dbn-border hover:bg-[var(--dbn-hover-subtle)] transition-colors"
+                >
+                  <td class="px-2.5 py-1 text-right font-mono text-[11px] dbn-muted tabular-nums border-r dbn-border select-none">
+                    {{ virtualResult.start + idx + 1 }}
                   </td>
+                  <td
+                    v-for="(cell, cIdx) in row"
+                    :key="cIdx"
+                    class="px-3 py-1 font-mono border-r dbn-border max-w-[340px] truncate cursor-pointer"
+                    :class="[
+                      isNumericCell(cell) ? 'text-right tabular-nums' : '',
+                      selectedCell?.row === virtualResult.start + idx + 1 && selectedCell?.col === tab.result.columns[cIdx]
+                        ? 'dbn-accent-active'
+                        : '',
+                    ]"
+                    @click="selectCell(virtualResult.start + idx, tab.result.columns[cIdx], cell)"
+                  >
+                    <span v-if="cell === null || cell === undefined" class="dbn-muted italic opacity-75">NULL</span>
+                    <template v-else>{{ cell }}</template>
+                  </td>
+                </tr>
+                <tr v-if="virtualResult.bottomHeight > 0" aria-hidden="true">
+                  <td :colspan="tab.result.columns.length + 1" :style="{ height: `${virtualResult.bottomHeight}px`, padding: 0, border: 0 }" />
                 </tr>
               </tbody>
             </table>
-            <div v-else class="p-3 text-xs dbn-muted">
-              {{ tab.result.message || "Query executed successfully." }}
+            <div v-else class="p-4 text-xs dbn-muted flex items-center gap-2">
+              <CheckCircle2 class="w-4 h-4 dbn-text-success flex-shrink-0" />
+              <span>{{ tab.result.message || "Query executed successfully." }}</span>
             </div>
           </div>
-        </div>
+
+          <!-- Slim Cell Value Inspector -->
+          <div
+            v-if="selectedCell"
+            class="h-7 px-3 border-t dbn-border dbn-elevated flex items-center justify-between gap-2 text-[11px] flex-shrink-0"
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="dbn-muted font-mono flex-shrink-0">R{{ selectedCell.row }} · {{ selectedCell.col }}</span>
+              <span class="font-mono truncate select-text">
+                {{ selectedCell.value === null || selectedCell.value === undefined ? "NULL" : selectedCell.value }}
+              </span>
+            </div>
+            <button
+              type="button"
+              class="min-h-6 px-2 rounded border dbn-border dbn-panel dbn-hover inline-flex items-center gap-1 flex-shrink-0"
+              @click="copySelectedCell"
+            >
+              <Copy class="w-3 h-3" />
+              <span>{{ copiedCell ? "Copied" : "Copy" }}</span>
+            </button>
+          </div>
+        </template>
+      </section>
+
+      <!-- Idle Ready Status Strip -->
+      <div
+        v-else
+        class="h-7 px-3 border-t dbn-border dbn-elevated flex items-center justify-between gap-2 text-xs dbn-muted select-none flex-shrink-0"
+      >
+        <span class="font-mono truncate">
+          {{ (activeConnection?.driver ?? "sqlite").toUpperCase() }}
+          <template v-if="tab.database"> · {{ tab.database }}</template>
+        </span>
+        <span class="hidden sm:inline truncate">
+          Ctrl+Enter Run · Ctrl+F Find · Ctrl+R Replace · Shift+Alt+F Format
+        </span>
       </div>
     </div>
   </div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ChevronLeft, ChevronRight, Download, FileJson, FileSpreadsheet, Table2, X } from "lucide-vue-next";
+import AppModal from "@/components/ui/AppModal.vue";
 import { api, type NotebookSnapshot } from "@/lib/api";
 
 const props = defineProps<{
@@ -97,7 +98,7 @@ function exportCsv() {
 </script>
 
 <template>
-  <div v-if="open" class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+  <AppModal :open="open" aria-label="Snapshot viewer" @close="emit('update:open', false)">
     <div class="w-full max-w-5xl h-[82vh] flex flex-col rounded-lg border dbn-elevated shadow-2xl">
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border flex-shrink-0 text-xs">
         <span class="font-semibold text-sm truncate">{{ title || "Snapshot Viewer" }}</span>
@@ -132,13 +133,13 @@ function exportCsv() {
           >
             <FileSpreadsheet class="w-3.5 h-3.5" /> CSV
           </button>
-          <button type="button" class="ml-2 dbn-muted hover:opacity-80" @click="emit('update:open', false)">
+          <button type="button" aria-label="Close" class="ml-2 w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('update:open', false)">
             <X class="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      <div v-if="loading" class="flex-1 flex items-center justify-center text-xs text-zinc-400">Loading...</div>
+      <div v-if="loading" class="flex-1 flex items-center justify-center text-xs dbn-muted">Loading...</div>
       <template v-else-if="snapshot">
         <div v-if="activeTab === 'table'" class="flex-1 min-h-0 overflow-auto">
           <table class="w-full text-xs border-collapse">
@@ -167,16 +168,16 @@ function exportCsv() {
         <div class="flex items-center justify-between px-4 py-2 border-t dbn-border text-xs dbn-muted flex-shrink-0">
           <span>{{ snapshot.totalRows }} total rows</span>
           <div class="flex items-center gap-2">
-            <button type="button" class="p-1 rounded border dbn-border disabled:opacity-40" :disabled="pageIndex <= 0" @click="pageIndex--">
+            <button type="button" aria-label="Previous page" class="w-6 h-6 flex items-center justify-center rounded border dbn-border disabled:opacity-40" :disabled="pageIndex <= 0" @click="pageIndex--">
               <ChevronLeft class="w-3.5 h-3.5" />
             </button>
             <span>Page {{ pageIndex + 1 }} / {{ totalPages }}</span>
-            <button type="button" class="p-1 rounded border dbn-border disabled:opacity-40" :disabled="pageIndex + 1 >= totalPages" @click="pageIndex++">
+            <button type="button" aria-label="Next page" class="w-6 h-6 flex items-center justify-center rounded border dbn-border disabled:opacity-40" :disabled="pageIndex + 1 >= totalPages" @click="pageIndex++">
               <ChevronRight class="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
       </template>
     </div>
-  </div>
+  </AppModal>
 </template>

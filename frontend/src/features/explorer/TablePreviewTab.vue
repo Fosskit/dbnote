@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import {
   Check,
   ChevronLeft,
   ChevronRight,
+  KeyRound,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -45,14 +46,62 @@ const pageIndex = ref(0);
 const pageSize = ref(50);
 const rowsPage = ref<TableRowsPage | null>(null);
 const columns = ref<TableColumnInfo[]>([]);
-const ddl = ref("");
+let loadSeq = 0;
 
 // Inline editing state
 const txMode = ref<"auto" | "manual">("auto");
 const selectedRowIndex = ref<number | null>(null);
+const rowRefs = new Map<number, HTMLElement>();
+
+function setRowRef(idx: number, el: unknown) {
+  if (el instanceof HTMLElement) {
+    rowRefs.set(idx, el);
+  } else {
+    rowRefs.delete(idx);
+  }
+}
+
+function handleGridKeydown(ev: KeyboardEvent) {
+  if (editingCell.value !== null || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const target = ev.target as HTMLElement | null;
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  ) {
+    return;
+  }
+  const rows = rowsPage.value?.rows;
+  if (!rows || rows.length === 0) return;
+
+  let next: number | null = null;
+  if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    next = selectedRowIndex.value === null ? 0 : Math.min(rows.length - 1, selectedRowIndex.value + 1);
+  } else if (ev.key === "ArrowUp") {
+    ev.preventDefault();
+    next = selectedRowIndex.value === null ? rows.length - 1 : Math.max(0, selectedRowIndex.value - 1);
+  } else if (ev.key === "Home") {
+    ev.preventDefault();
+    next = 0;
+  } else if (ev.key === "End") {
+    ev.preventDefault();
+    next = rows.length - 1;
+  }
+
+  if (next !== null) {
+    selectedRowIndex.value = next;
+    void nextTick(() => {
+      rowRefs.get(next)?.scrollIntoView({ block: "nearest" });
+    });
+  }
+}
 const editingCell = ref<{ rowIdx: number; colIdx: number } | null>(null);
 const editingValue = ref("");
 const stagedEdits = reactive<Record<string, unknown>>({});
+const autoEditKey = ref<string | null>(null);
 const insertedRows = ref<Array<Record<string, unknown>>>([]);
 const deletedRowIndices = ref<Set<number>>(new Set());
 
@@ -80,10 +129,11 @@ function clearStaged() {
 }
 
 async function loadData() {
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = null;
   try {
-    const [page, cols, ddlRes] = await Promise.all([
+    const [page, cols] = await Promise.all([
       api.fetchTableRows(
         props.connectionId,
         props.tableName,
@@ -94,16 +144,19 @@ async function loadData() {
         orderBy.value,
       ),
       api.listColumns(props.connectionId, props.tableName, props.database),
-      api.getDdl(props.connectionId, props.tableName, props.database),
     ]);
+    if (seq !== loadSeq) return;
     rowsPage.value = page;
     columns.value = cols;
-    ddl.value = ddlRes.ddl;
     clearStaged();
   } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err);
+    if (seq === loadSeq) {
+      error.value = err instanceof Error ? err.message : String(err);
+    }
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) {
+      loading.value = false;
+    }
   }
 }
 
@@ -142,6 +195,13 @@ async function commitCellEdit() {
   if (String(original ?? "") === String(nextVal ?? "")) return;
 
   if (txMode.value === "auto") {
+    if (props.environment === "prod") {
+      const key = `${rowIdx}:${colIdx}`;
+      autoEditKey.value = key;
+      stagedEdits[key] = nextVal;
+      await commitAllChanges();
+      return;
+    }
     const colName = rowsPage.value.columns[colIdx];
     const where = rowWhereKey(rowsPage.value.rows[rowIdx]);
     saving.value = true;
@@ -312,15 +372,15 @@ onMounted(() => {
       <div v-if="viewTab === 'data'" class="flex items-center gap-1.5">
         <span
           v-if="environment === 'prod'"
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[10px] uppercase tracking-wider"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[11px] uppercase tracking-wider"
           title="Editing PRODUCTION table — commits require confirmation"
         >
-          <AppIcon name="shield" size-class="w-3 h-3 text-rose-400" /> PROD
+          <AppIcon name="shield" size-class="w-3 h-3 dbn-text-danger" /> PROD
         </span>
         <button
           type="button"
           class="px-2 py-1 rounded border dbn-border text-[11px]"
-          :class="txMode === 'manual' ? 'border-amber-600 text-amber-400 bg-amber-950/30' : ''"
+          :class="txMode === 'manual' ? 'dbn-alert-warning' : ''"
           title="Toggle Auto / Manual transaction staging"
           @click="txMode = txMode === 'auto' ? 'manual' : 'auto'"
         >
@@ -343,7 +403,7 @@ onMounted(() => {
         </button>
         <button
           type="button"
-          class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1 disabled:opacity-40"
+          class="px-2.5 py-1 rounded dbn-btn-success inline-flex items-center gap-1 disabled:opacity-40"
           :disabled="pendingCount === 0 || saving"
           @click="commitAllChanges()"
         >
@@ -369,8 +429,8 @@ onMounted(() => {
     </div>
 
     <!-- WHERE / ORDER BY Bar -->
-    <div v-if="viewTab === 'data'" class="flex items-center gap-2 px-3 py-1.5 border-b dbn-border dbn-panel">
-      <div class="flex items-center gap-1.5 flex-1">
+    <div v-if="viewTab === 'data'" class="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b dbn-border dbn-panel">
+      <div class="flex items-center gap-1.5 flex-1 min-w-[180px]">
         <span class="font-mono text-[11px] dbn-muted">WHERE</span>
         <input
           v-model="whereClause"
@@ -379,7 +439,7 @@ onMounted(() => {
           @keydown.enter.prevent="pageIndex = 0; loadData()"
         />
       </div>
-      <div class="flex items-center gap-1.5 w-64">
+      <div class="flex items-center gap-1.5 w-full md:w-64">
         <span class="font-mono text-[11px] dbn-muted">ORDER BY</span>
         <input
           v-model="orderBy"
@@ -398,7 +458,7 @@ onMounted(() => {
       class="flex items-center justify-between gap-2 border-b dbn-alert-error px-3 py-1.5 flex-shrink-0"
     >
       <span class="truncate">{{ error }}</span>
-      <button type="button" class="p-0.5 opacity-75 hover:opacity-100" @click="error = null">
+      <button type="button" aria-label="Dismiss error" class="w-6 h-6 flex items-center justify-center rounded dbn-hover opacity-75 hover:opacity-100" @click="error = null">
         <X class="w-3.5 h-3.5" />
       </button>
     </div>
@@ -407,28 +467,28 @@ onMounted(() => {
       class="flex items-center justify-between gap-2 border-b dbn-alert-success px-3 py-1.5 flex-shrink-0"
     >
       <span class="truncate">{{ statusMessage }}</span>
-      <button type="button" class="p-0.5 opacity-75 hover:opacity-100" @click="statusMessage = null">
+      <button type="button" aria-label="Dismiss status message" class="w-6 h-6 flex items-center justify-center rounded dbn-hover opacity-75 hover:opacity-100" @click="statusMessage = null">
         <X class="w-3.5 h-3.5" />
       </button>
     </div>
 
     <!-- Data Grid -->
     <template v-if="viewTab === 'data'">
-      <div class="flex-1 overflow-auto">
+      <div tabindex="0" class="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]" @keydown="handleGridKeydown">
         <table v-if="rowsPage" class="w-full border-collapse">
           <thead class="sticky top-0 dbn-elevated border-b dbn-border z-10">
             <tr>
-              <th class="px-2.5 py-1.5 text-left dbn-muted border-r dbn-border w-12">#</th>
+              <th class="px-3 py-1.5 text-left dbn-muted border-r dbn-border w-12">#</th>
               <th
                 v-for="col in rowsPage.columns"
                 :key="col"
                 class="px-2.5 py-1 text-left border-r dbn-border whitespace-nowrap"
               >
                 <div class="flex items-center gap-1 font-medium">
-                  <KeyRound v-if="columnMetaByName[col]?.primaryKey" class="w-3 h-3 text-amber-400" />
+                  <KeyRound v-if="columnMetaByName[col]?.primaryKey" class="w-3 h-3 dbn-text-warning" />
                   <span>{{ col }}</span>
                 </div>
-                <div v-if="columnMetaByName[col]" class="text-[10px] font-mono dbn-muted">
+                <div v-if="columnMetaByName[col]" class="text-[11px] font-mono dbn-muted">
                   {{ columnMetaByName[col].dataType }}
                 </div>
               </th>
@@ -439,13 +499,13 @@ onMounted(() => {
             <tr
               v-for="(ins, iIdx) in insertedRows"
               :key="`ins-${iIdx}`"
-              class="border-b border-emerald-800/50 bg-emerald-950/20"
+              class="border-b dbn-row-inserted"
             >
-              <td class="px-2.5 py-1 font-mono text-emerald-400 border-r border-zinc-800">+{{ iIdx + 1 }}</td>
-              <td v-for="col in rowsPage.columns" :key="col" class="px-1.5 py-0.5 border-r border-zinc-800">
+              <td class="px-2.5 py-1 font-mono dbn-text-success border-r dbn-border">+{{ iIdx + 1 }}</td>
+              <td v-for="col in rowsPage.columns" :key="col" class="px-1.5 py-0.5 border-r dbn-border">
                 <input
                   v-model="ins[col]"
-                  class="w-full bg-zinc-950 border border-emerald-700/60 rounded px-1.5 py-0.5 font-mono text-xs"
+                  class="w-full dbn-input border border-emerald-500/50 rounded px-1.5 py-0.5 font-mono text-xs"
                 />
               </td>
             </tr>
@@ -454,7 +514,8 @@ onMounted(() => {
             <tr
               v-for="(row, rIdx) in rowsPage.rows"
               :key="rIdx"
-              class="border-b dbn-border cursor-pointer"
+              :ref="(el) => setRowRef(rIdx, el)"
+              class="border-b dbn-border cursor-pointer scroll-mt-12"
               :class="[
                 selectedRowIndex === rIdx ? 'dbn-accent-active' : 'hover:opacity-90',
                 deletedRowIndices.has(rIdx) ? 'bg-rose-500/15 line-through opacity-70' : '',
@@ -472,7 +533,7 @@ onMounted(() => {
                   cellDisplayValue(rIdx, cIdx, cell) === null || cellDisplayValue(rIdx, cIdx, cell) === undefined
                     ? 'dbn-muted italic'
                     : '',
-                  isCellEdited(rIdx, cIdx) ? 'bg-amber-500/20 text-amber-400' : '',
+                  isCellEdited(rIdx, cIdx) ? 'bg-amber-500/20 dbn-text-warning' : '',
                 ]"
                 @dblclick="startEditCell(rIdx, cIdx, cellDisplayValue(rIdx, cIdx, cell))"
               >
@@ -541,10 +602,19 @@ onMounted(() => {
       :database="database"
       :sql="prodConfirm.sql"
       :risk="prodConfirm.risk"
-      @cancel="prodConfirm.open = false"
+      @cancel="
+        () => {
+          prodConfirm.open = false;
+          if (autoEditKey) {
+            delete stagedEdits[autoEditKey];
+            autoEditKey = null;
+          }
+        }
+      "
       @confirm="
         (allowDestr) => {
           prodConfirm.open = false;
+          autoEditKey = null;
           void commitAllChanges(allowDestr, true);
         }
       "

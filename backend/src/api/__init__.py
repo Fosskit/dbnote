@@ -29,8 +29,8 @@ from core.version import APP_NAME, APP_VERSION
 app = FastAPI(title=f"{APP_NAME} API", version=APP_VERSION)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -59,12 +59,14 @@ def mount_frontend_dist(dist_dir: Path | None = None) -> None:
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
+    resolved_root = resolved.resolve()
+
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str):
         if full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not found")
-        candidate = resolved / full_path
-        if full_path and candidate.is_file():
+        candidate = (resolved_root / full_path).resolve()
+        if full_path and candidate.is_relative_to(resolved_root) and candidate.is_file():
             return FileResponse(candidate)
         return FileResponse(index_file, headers={"Cache-Control": "no-store"})
 

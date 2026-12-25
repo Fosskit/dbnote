@@ -33,8 +33,9 @@ from models import (
 
 
 class SqliteDriver:
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, connection_id: str | None = None) -> None:
         self._path = path
+        self._connection_id = connection_id
 
     async def execute(self, sql: str, query_id: str | None = None) -> tuple[list[str], list[list[Any]], int, str | None]:
         started = time.perf_counter()
@@ -44,7 +45,7 @@ class SqliteDriver:
                 if raw_conn is not None and hasattr(raw_conn, "interrupt"):
                     raw_conn.interrupt()
 
-            register_query_canceller(query_id, _cancel)
+            register_query_canceller(query_id, _cancel, connection_id=self._connection_id)
             try:
                 cursor = await conn.execute(sql)
                 if cursor.description is not None:

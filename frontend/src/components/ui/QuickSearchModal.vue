@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { Search, X } from "lucide-vue-next";
 import AppIcon, { type AppIconName } from "@/components/ui/AppIcon.vue";
+import AppModal from "@/components/ui/AppModal.vue";
 import {
   api,
   type ConnectionConfig,
@@ -43,8 +44,24 @@ const emit = defineEmits<{
 const { getCached } = useSchemaCache();
 
 const inputRef = ref<HTMLInputElement | null>(null);
+const resultsContainerRef = ref<HTMLElement | null>(null);
+const itemRefs = new Map<number, HTMLElement>();
 const queryText = ref("");
 const selectedIndex = ref(0);
+
+function setItemRef(idx: number, el: unknown) {
+  if (el instanceof HTMLElement) {
+    itemRefs.set(idx, el);
+  } else {
+    itemRefs.delete(idx);
+  }
+}
+
+function scrollSelectedIntoView() {
+  void nextTick(() => {
+    itemRefs.get(selectedIndex.value)?.scrollIntoView({ block: "nearest" });
+  });
+}
 
 const notebookLibrary = ref<NotebookLibrary>({ notebooks: [], pages: [] });
 const sqlFileList = ref<Array<{ name: string; path: string }>>([]);
@@ -88,16 +105,29 @@ watch(
     selectedIndex.value = 0;
     void preloadModeData(mode);
     void nextTick(() => {
-      inputRef.value?.focus();
-      inputRef.value?.select();
+      if (resultsContainerRef.value) resultsContainerRef.value.scrollTop = 0;
+      const focusInput = () => {
+        inputRef.value?.focus();
+        inputRef.value?.select();
+      };
+      focusInput();
+      if (document.activeElement !== inputRef.value) {
+        requestAnimationFrame(focusInput);
+      }
     });
   },
+  { immediate: true },
 );
 
 watch(
   () => [queryText.value, props.mode, props.open] as const,
   ([q, mode, isOpen]) => {
     selectedIndex.value = 0;
+    if (isOpen) {
+      void nextTick(() => {
+        if (resultsContainerRef.value) resultsContainerRef.value.scrollTop = 0;
+      });
+    }
     if (!isOpen || mode !== "content") return;
     if (contentTimer) clearTimeout(contentTimer);
     if (!q.trim()) {
@@ -258,16 +288,32 @@ function handleKeyDown(ev: KeyboardEvent) {
     ev.preventDefault();
     if (items.value.length > 0) {
       selectedIndex.value = (selectedIndex.value + 1) % items.value.length;
+      scrollSelectedIntoView();
     }
   } else if (ev.key === "ArrowUp") {
     ev.preventDefault();
     if (items.value.length > 0) {
       selectedIndex.value = (selectedIndex.value - 1 + items.value.length) % items.value.length;
+      scrollSelectedIntoView();
+    }
+  } else if (ev.key === "PageDown") {
+    ev.preventDefault();
+    if (items.value.length > 0) {
+      selectedIndex.value = Math.min(items.value.length - 1, selectedIndex.value + 8);
+      scrollSelectedIntoView();
+    }
+  } else if (ev.key === "PageUp") {
+    ev.preventDefault();
+    if (items.value.length > 0) {
+      selectedIndex.value = Math.max(0, selectedIndex.value - 8);
+      scrollSelectedIntoView();
     }
   } else if (ev.key === "Enter") {
-    ev.preventDefault();
-    const target = items.value[selectedIndex.value];
-    if (target) void selectItem(target);
+    if (ev.target === inputRef.value || !(ev.target instanceof HTMLButtonElement)) {
+      ev.preventDefault();
+      const target = items.value[selectedIndex.value];
+      if (target) void selectItem(target);
+    }
   }
 }
 
@@ -281,28 +327,30 @@ const MODE_TABS: Array<{ id: QuickSearchMode; label: string; shortcut: string }>
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-[95] bg-black/50 flex items-start justify-center pt-16 px-4"
-    @click.self="emit('close')"
-  >
-    <div class="w-full max-w-2xl dbn-panel border dbn-border rounded-xl shadow-2xl overflow-hidden flex flex-col">
+  <AppModal :open="open" align-top z-index-class="z-[95]" aria-label="Quick search" @close="emit('close')">
+    <div
+      tabindex="-1"
+      class="w-full max-w-2xl dbn-panel border dbn-border rounded-xl shadow-2xl overflow-hidden flex flex-col focus:outline-none"
+      @keydown="handleKeyDown"
+    >
       <!-- Mode Tabs -->
       <div class="flex items-center justify-between px-3 py-2 border-b dbn-border dbn-elevated">
-        <div class="flex items-center gap-1">
+        <div class="flex items-center gap-1" role="tablist" aria-label="Search modes">
           <button
             v-for="tab in MODE_TABS"
             :key="tab.id"
             type="button"
+            role="tab"
+            :aria-selected="mode === tab.id"
             class="px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1.5"
             :class="mode === tab.id ? 'dbn-accent-active' : 'dbn-muted hover:opacity-100'"
             @click="emit('update:mode', tab.id)"
           >
             <span>{{ tab.label }}</span>
-            <span class="text-[9px] opacity-70 font-mono">{{ tab.shortcut }}</span>
+            <span class="text-[11px] opacity-70 font-mono">{{ tab.shortcut }}</span>
           </button>
         </div>
-        <button type="button" class="p-1 dbn-muted hover:opacity-100" @click="emit('close')">
+        <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('close')">
           <X class="w-3.5 h-3.5" />
         </button>
       </div>
@@ -313,18 +361,19 @@ const MODE_TABS: Array<{ id: QuickSearchMode; label: string; shortcut: string }>
         <input
           ref="inputRef"
           v-model="queryText"
-          class="w-full bg-transparent pl-9 pr-3 py-2.5 text-sm outline-none"
+          data-autofocus
+          aria-label="Search query"
+          class="w-full bg-transparent pl-9 pr-3 py-2.5 text-sm focus:ring-1 focus:ring-inset focus:ring-[var(--dbn-accent)]"
           :placeholder="
             mode === 'content'
               ? 'Search inside SQL files and saved queries...'
               : `Search ${mode}s by name...`
           "
-          @keydown="handleKeyDown"
         />
       </div>
 
       <!-- Results -->
-      <div class="max-h-[55vh] overflow-y-auto p-1.5 space-y-0.5 text-xs">
+      <div ref="resultsContainerRef" class="max-h-[55vh] overflow-y-auto p-1.5 space-y-0.5 text-xs">
         <div v-if="mode === 'content' && loadingContent" class="p-4 text-center dbn-muted">
           Searching content...
         </div>
@@ -334,6 +383,7 @@ const MODE_TABS: Array<{ id: QuickSearchMode; label: string; shortcut: string }>
         <button
           v-for="(item, idx) in items"
           :key="item.key"
+          :ref="(el) => setItemRef(idx, el)"
           type="button"
           class="w-full px-3 py-2 rounded-md flex items-center justify-between gap-2 text-left"
           :class="idx === selectedIndex ? 'dbn-accent-active' : 'hover:opacity-85'"
@@ -347,11 +397,11 @@ const MODE_TABS: Array<{ id: QuickSearchMode; label: string; shortcut: string }>
               <div class="text-[11px] dbn-muted truncate">{{ item.subtitle }}</div>
             </div>
           </div>
-          <span v-if="item.badge" class="text-[10px] px-1.5 py-0.5 rounded border dbn-border dbn-elevated flex-shrink-0">
+          <span v-if="item.badge" class="text-[11px] px-1.5 py-0.5 rounded border dbn-border dbn-elevated flex-shrink-0">
             {{ item.badge }}
           </span>
         </button>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>

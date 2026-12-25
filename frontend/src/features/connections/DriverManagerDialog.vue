@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { CheckCircle2, Download, Loader2, RefreshCw, Settings2, X } from "lucide-vue-next";
 import AppIcon from "@/components/ui/AppIcon.vue";
+import AppModal from "@/components/ui/AppModal.vue";
 import { api, type DriverKind, type DriverStatus } from "@/lib/api";
 
 const props = defineProps<{ open: boolean }>();
@@ -67,18 +68,14 @@ async function handleInstall(driverId: DriverKind) {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-    @mousedown.self="emit('update:open', false)"
-  >
+  <AppModal :open="open" aria-label="Driver manager" @close="emit('update:open', false)">
     <div class="w-full max-w-2xl dbn-panel-card border dbn-border dbn-panel shadow-2xl overflow-hidden text-xs">
       <!-- Header -->
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border dbn-elevated">
         <div class="flex items-center gap-2">
-          <AppIcon name="drivers" size-class="w-4 h-4 text-sky-400" />
+          <AppIcon name="drivers" size-class="w-4 h-4 dbn-text-info" />
           <h2 class="text-sm font-semibold">Driver Manager</h2>
-          <span class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px] dbn-muted">
+          <span class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[11px] dbn-muted">
             {{ installedCount }} / {{ drivers.length }} ready
           </span>
         </div>
@@ -93,7 +90,7 @@ async function handleInstall(driverId: DriverKind) {
             <Settings2 class="w-3 h-3" />
             <span>Manifest</span>
           </button>
-          <button type="button" class="p-1 rounded dbn-muted hover:opacity-100" @click="emit('update:open', false)">
+          <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('update:open', false)">
             <X class="w-4 h-4" />
           </button>
         </div>
@@ -136,17 +133,17 @@ async function handleInstall(driverId: DriverKind) {
             <div class="min-w-0 space-y-0.5">
               <div class="font-medium flex items-center gap-2 flex-wrap">
                 <span class="text-xs font-semibold">{{ drv.name }}</span>
-                <span class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px] font-mono dbn-muted">
+                <span class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[11px] font-mono dbn-muted">
                   {{ drv.packageName }}
                 </span>
-                <span v-if="drv.builtIn" class="px-1.5 py-0.5 rounded border dbn-border text-[10px] dbn-muted">
+                <span v-if="drv.builtIn" class="px-1.5 py-0.5 rounded border dbn-border text-[11px] dbn-muted">
                   Built-in
                 </span>
                 <span v-if="drv.version" class="text-[11px] font-mono dbn-text-success">
                   v{{ drv.version }}
                 </span>
               </div>
-              <div v-if="drv.downloadUrl" class="text-[10px] font-mono dbn-muted truncate max-w-md">
+              <div v-if="drv.downloadUrl" class="text-[11px] font-mono dbn-muted truncate max-w-md">
                 {{ drv.downloadUrl }}
               </div>
             </div>
@@ -175,5 +172,5 @@ async function handleInstall(driverId: DriverKind) {
         </div>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>

@@ -183,6 +183,7 @@ class TableAlterRequest(CamelModel):
     ref_column: str | None = None
     on_delete: str | None = None
     trigger_name: str | None = None
+    allow_destructive: bool = False
 
 
 class TableRowsPage(CamelModel):
@@ -409,6 +410,7 @@ class ExcelImportRequest(CamelModel):
     has_header: bool = True
     batch_size: int = 500
     auto_id_pk: bool = False
+    allow_destructive: bool = False
     new_columns: list[ExcelNewColumnSpec] = []
     mappings: list[ExcelColumnMapping] = []
 
@@ -493,6 +495,7 @@ class RowsTransferRequest(CamelModel):
     batch_size: int = 500
     columns: list[str]
     rows: list[list[Any]]
+    allow_destructive: bool = False
     new_columns: list[ExcelNewColumnSpec] = []
     mappings: list[ExcelColumnMapping] = []
 
@@ -512,6 +515,7 @@ class TableTransferRequest(CamelModel):
     disable_unique_checks: bool = False
     insert_ignore: bool = False
     mode: Literal["realtime", "background"] = "realtime"
+    allow_destructive: bool = False
     new_columns: list[ExcelNewColumnSpec] = []
     mappings: list[ExcelColumnMapping] = []
 

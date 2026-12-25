@@ -3,13 +3,12 @@ import { computed, ref, watch } from "vue";
 import {
   AlertCircle,
   ArrowRight,
-  CheckCircle2,
   Database,
   KeyRound,
-  Table2,
   X,
 } from "lucide-vue-next";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
+import AppModal from "@/components/ui/AppModal.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import {
   api,
@@ -19,7 +18,6 @@ import {
   type ExcelColumnSuggestion,
   type ExcelNewColumnSpec,
   type TableColumnInfo,
-  type TransferResult,
   type TransferStrategy,
 } from "@/lib/api";
 
@@ -44,7 +42,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "transferred", payload: { connectionId: string; database?: string; tableName: string }): void;
-  (e: "open-table", payload: { connectionId: string; database?: string; tableName: string }): void;
 }>();
 
 const targetConnectionId = ref("");
@@ -73,7 +70,6 @@ const activeSubTab = ref<"columns" | "ddl">("columns");
 const transferring = ref(false);
 const prodConfirmed = ref(false);
 const errorMsg = ref<string | null>(null);
-const result = ref<TransferResult | null>(null);
 
 const isTargetProd = computed(() => selectedConnection.value?.environment === "prod");
 
@@ -278,27 +274,48 @@ async function loadSourceInference() {
     }
   }
 
-  const res = await api.inferTransferColumns({
-    columns: cols,
-    rows: sampleRows.slice(0, 200),
-    driver: currentDriver.value,
-  });
-  inferred.value = res;
-  newColumns.value = res.map((c) => ({
-    sourceIndex: c.sourceIndex,
-    sourceName: c.sourceName,
-    targetName: c.targetName,
-    dataType: c.inferredType,
-    nullable: c.nullable,
-    primaryKey: false,
-    indexed: false,
-    include: true,
-    autoIncrement: false,
-    defaultValue: null,
-    extra: "",
-    comment: null,
-  }));
-  autoMatchMappings();
+  try {
+    const res = await api.inferTransferColumns({
+      columns: cols,
+      rows: sampleRows.slice(0, 200),
+      driver: currentDriver.value,
+    });
+    inferred.value = res;
+    newColumns.value = res.map((c) => ({
+      sourceIndex: c.sourceIndex,
+      sourceName: c.sourceName,
+      targetName: c.targetName,
+      dataType: c.inferredType,
+      nullable: c.nullable,
+      primaryKey: false,
+      indexed: false,
+      include: true,
+      autoIncrement: false,
+      defaultValue: null,
+      extra: "",
+      comment: null,
+    }));
+    autoMatchMappings();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
+  }
+}
+
+async function refreshTargetDatabasesAndTables(cid: string) {
+  databases.value = [];
+  existingTables.value = [];
+  existingColumns.value = [];
+  if (!cid) return;
+  const dbs = await api.listDatabases(cid);
+  databases.value = dbs;
+  if (!targetDatabase.value || !dbs.includes(targetDatabase.value)) {
+    const connDb = selectedConnection.value?.database;
+    targetDatabase.value = connDb && dbs.includes(connDb) ? connDb : dbs[0] || "";
+  }
+  if (targetDatabase.value) {
+    const tbls = await api.listTables(cid, targetDatabase.value);
+    existingTables.value = tbls;
+  }
 }
 
 watch(
@@ -306,10 +323,13 @@ watch(
   async (isOpen) => {
     if (!isOpen || !props.source) return;
     errorMsg.value = null;
-    result.value = null;
+    prodConfirmed.value = false;
+    activeSubTab.value = "columns";
     strategy.value = "create";
-    targetConnectionId.value =
+    const nextConnId =
       props.initialTargetConnectionId || props.source.sourceConnectionId || sqlConnections.value[0]?.id || "";
+    const sameConn = targetConnectionId.value === nextConnId;
+    targetConnectionId.value = nextConnId;
     targetDatabase.value = props.initialTargetDatabase || props.source.sourceDatabase || "";
 
     const baseName = props.source.sourceTable || "query_export";
@@ -318,9 +338,22 @@ watch(
       targetConnectionId.value === props.source.sourceConnectionId &&
       targetDatabase.value === props.source.sourceDatabase;
     targetTableInput.value = sameDb ? `${baseName}_copy` : baseName;
-    await loadSourceInference();
+    if (sameConn && nextConnId) {
+      try {
+        await refreshTargetDatabasesAndTables(nextConnId);
+      } catch (err) {
+        errorMsg.value = err instanceof Error ? err.message : String(err);
+      }
+      await loadSourceInference();
+    }
   },
 );
+
+watch(isCreateStrategy, (isCreate) => {
+  if (!isCreate && activeSubTab.value === "ddl") {
+    activeSubTab.value = "columns";
+  }
+});
 
 watch(targetConnectionId, async (cid) => {
   prodConfirmed.value = false;
@@ -468,10 +501,10 @@ async function runTransfer() {
   if (!canExecute.value || !props.source) return;
   transferring.value = true;
   errorMsg.value = null;
-  result.value = null;
   try {
+    let transferRes;
     if (props.source.kind === "table") {
-      result.value = await api.transferTable({
+      transferRes = await api.transferTable({
         sourceConnectionId: props.source.sourceConnectionId!,
         sourceDatabase: props.source.sourceDatabase,
         sourceTable: props.source.sourceTable!,
@@ -486,16 +519,18 @@ async function runTransfer() {
         disableUniqueChecks: disableUniqueChecks.value,
         insertIgnore: insertIgnore.value,
         mode: "background",
+        allowDestructive: isTargetProd.value ? prodConfirmed.value : false,
         newColumns: isCreateStrategy.value ? newColumns.value : [],
         mappings: isCreateStrategy.value ? [] : mappings.value,
       });
     } else {
-      result.value = await api.transferRows({
+      transferRes = await api.transferRows({
         targetConnectionId: targetConnectionId.value,
         targetDatabase: targetDatabase.value || undefined,
         targetTable: resolvedTargetTable.value,
         strategy: strategy.value,
         autoIdPk: isCreateStrategy.value ? autoIdPk.value : false,
+        allowDestructive: isTargetProd.value ? prodConfirmed.value : false,
         columns: props.source.columns,
         rows: props.source.rows,
         newColumns: isCreateStrategy.value ? newColumns.value : [],
@@ -505,7 +540,7 @@ async function runTransfer() {
     emit("transferred", {
       connectionId: targetConnectionId.value,
       database: targetDatabase.value || undefined,
-      tableName: result.value.tableName,
+      tableName: transferRes.tableName,
     });
     emit("close");
   } catch (err) {
@@ -517,16 +552,12 @@ async function runTransfer() {
 </script>
 
 <template>
-  <div
-    v-if="open && source"
-    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-    @click.self="emit('close')"
-  >
-    <div class="w-[94vw] max-w-5xl h-[86vh] dbn-panel border dbn-border rounded-xl shadow-2xl flex flex-col overflow-hidden text-xs">
+  <AppModal :open="open && !!source" aria-label="Transfer table data" @close="emit('close')">
+    <div v-if="source" class="w-[94vw] max-w-5xl h-[86vh] dbn-panel border dbn-border rounded-xl shadow-2xl flex flex-col overflow-hidden text-xs">
       <!-- Header -->
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border dbn-elevated flex-shrink-0">
         <div class="flex items-center gap-2.5">
-          <Database class="w-4 h-4 text-sky-400" />
+          <Database class="w-4 h-4 dbn-text-info" />
           <div>
             <h2 class="text-sm font-semibold">{{ source.title }}</h2>
             <p class="text-[11px] dbn-muted">
@@ -534,7 +565,7 @@ async function runTransfer() {
             </p>
           </div>
         </div>
-        <button type="button" class="p-1 rounded dbn-muted hover:opacity-100" @click="emit('close')">
+        <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('close')">
           <X class="w-4 h-4" />
         </button>
       </div>
@@ -542,21 +573,21 @@ async function runTransfer() {
       <!-- Body -->
       <div class="flex-1 overflow-hidden flex flex-col p-4 gap-3">
         <!-- Target Configuration -->
-        <div class="grid grid-cols-12 gap-2.5 p-3 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
-          <div class="col-span-3 space-y-1">
-            <label class="text-[10px] dbn-muted uppercase">Target Server / Connection</label>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 p-3 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
+          <div class="lg:col-span-3 space-y-1">
+            <label class="text-[11px] dbn-muted uppercase">Target Server / Connection</label>
             <AppSelect v-model="targetConnectionId" :options="connectionOptions" />
           </div>
-          <div class="col-span-3 space-y-1">
-            <label class="text-[10px] dbn-muted uppercase">Target Database</label>
+          <div class="lg:col-span-3 space-y-1">
+            <label class="text-[11px] dbn-muted uppercase">Target Database</label>
             <AppSelect v-model="targetDatabase" :options="databaseOptions" />
           </div>
-          <div class="col-span-3 space-y-1">
-            <label class="text-[10px] dbn-muted uppercase">Transfer Mode</label>
+          <div class="lg:col-span-3 space-y-1">
+            <label class="text-[11px] dbn-muted uppercase">Transfer Mode</label>
             <AppSelect v-model="strategy" :options="strategyOptions" />
           </div>
-          <div class="col-span-3 space-y-1">
-            <label class="text-[10px] dbn-muted uppercase">
+          <div class="lg:col-span-3 space-y-1">
+            <label class="text-[11px] dbn-muted uppercase">
               {{ strategy === "create" ? "New Table Name" : "Target Table" }}
             </label>
             <input
@@ -581,14 +612,14 @@ async function runTransfer() {
           <div class="flex items-center gap-1.5 flex-shrink-0">
             <button
               type="button"
-              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[10px] hover:opacity-90"
+              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[11px] hover:opacity-90"
               @click="targetTableInput = suggestedUniqueName; strategy = 'create'"
             >
               Rename to {{ suggestedUniqueName }}
             </button>
             <button
               type="button"
-              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[10px] hover:opacity-90"
+              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[11px] hover:opacity-90"
               @click="existingTargetTable = existingTables.find((t) => t.toLowerCase() === targetTableInput.trim().toLowerCase()) || existingTargetTable; strategy = 'append'"
             >
               Append Rows
@@ -596,7 +627,7 @@ async function runTransfer() {
             <button
               v-if="currentDriver !== 'clickhouse'"
               type="button"
-              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[10px] hover:opacity-90"
+              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[11px] hover:opacity-90"
               @click="existingTargetTable = existingTables.find((t) => t.toLowerCase() === targetTableInput.trim().toLowerCase()) || existingTargetTable; strategy = 'replace'"
             >
               Replace (Upsert)
@@ -689,12 +720,12 @@ async function runTransfer() {
                 <td class="px-2.5 py-2"><AppCheckbox v-model="col.include" /></td>
                 <td class="px-2.5 py-2">
                   <div class="font-medium">{{ col.sourceName }}</div>
-                  <div class="text-[10px] dbn-muted truncate max-w-[260px]">
+                  <div class="text-[11px] dbn-muted truncate max-w-[260px]">
                     {{ col.comment || inferred[col.sourceIndex]?.sampleValues.join(" · ") || "" }}
                   </div>
                 </td>
                 <td class="px-2.5 py-2">
-                  <input v-model="col.targetName" :disabled="!col.include" class="w-full rounded border dbn-input px-2 py-1 text-xs font-mono" />
+                  <input v-model="col.targetName" :aria-label="`Target column for ${col.sourceName}`" :disabled="!col.include" class="w-full rounded border dbn-input px-2 py-1 text-xs font-mono" />
                 </td>
                 <td class="px-2.5 py-2">
                   <AppSelect v-model="col.dataType" :options="dataTypeOptions" :disabled="!col.include" />
@@ -705,7 +736,7 @@ async function runTransfer() {
                 <td class="px-2.5 py-2 text-center">
                   <div class="inline-flex items-center gap-1">
                     <AppCheckbox :model-value="col.primaryKey" :disabled="!col.include" @update:model-value="onTogglePk(col, $event)" />
-                    <KeyRound v-if="col.primaryKey" class="w-3 h-3 text-amber-400" />
+                    <KeyRound v-if="col.primaryKey" class="w-3 h-3 dbn-text-warning" />
                   </div>
                 </td>
                 <td class="px-2.5 py-2 text-center">
@@ -758,33 +789,6 @@ async function runTransfer() {
           <AlertCircle class="w-4 h-4 flex-shrink-0" />
           <span class="truncate">{{ errorMsg }}</span>
         </div>
-
-        <div
-          v-if="result"
-          class="flex items-center justify-between gap-2 rounded-md border dbn-alert-success px-3 py-2 flex-shrink-0"
-        >
-          <div class="flex items-center gap-2">
-            <CheckCircle2 class="w-4 h-4 flex-shrink-0" />
-            <span>
-              Transferred <strong>{{ result.insertedRows.toLocaleString() }}</strong> rows into
-              <strong>{{ result.tableName }}</strong> ({{ result.strategy }}).
-            </span>
-          </div>
-          <button
-            type="button"
-            class="px-2.5 py-1 rounded dbn-accent-btn text-xs inline-flex items-center gap-1"
-            @click="
-              emit('open-table', {
-                connectionId: targetConnectionId,
-                database: targetDatabase || undefined,
-                tableName: result.tableName,
-              });
-              emit('close');
-            "
-          >
-            <Table2 class="w-3.5 h-3.5" /> Open Table
-          </button>
-        </div>
       </div>
 
       <!-- Footer -->
@@ -807,5 +811,5 @@ async function runTransfer() {
         </div>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>

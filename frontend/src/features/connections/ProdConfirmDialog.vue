@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { AlertTriangle, X } from "lucide-vue-next";
 import AppIcon from "@/components/ui/AppIcon.vue";
+import AppModal from "@/components/ui/AppModal.vue";
 
 const props = defineProps<{
   open: boolean;
@@ -34,27 +35,23 @@ const canConfirm = computed(() => {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-[110] bg-black/65 backdrop-blur-[1px] flex items-center justify-center p-4"
-    @click.self="emit('cancel')"
-  >
+  <AppModal :open="open" z-index-class="z-[110]" aria-label="Production query confirmation" @close="emit('cancel')">
     <div class="w-full max-w-lg dbn-panel border border-rose-500/50 rounded-xl shadow-2xl overflow-hidden text-xs">
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border bg-rose-500/10">
         <div class="flex items-center gap-2 dbn-text-danger font-semibold text-sm">
-          <AppIcon name="shield" size-class="w-4 h-4 text-rose-400" />
+          <AppIcon name="shield" size-class="w-4 h-4 dbn-text-danger" />
           <span>
             {{ risk === "destructive" ? "Destructive Query on PRODUCTION" : "Write Query on PRODUCTION" }}
           </span>
         </div>
-        <button type="button" class="p-1 dbn-muted hover:opacity-100" @click="emit('cancel')">
+        <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('cancel')">
           <X class="w-4 h-4" />
         </button>
       </div>
 
       <div class="p-4 space-y-3">
         <div class="flex items-start gap-2.5 rounded-lg border dbn-alert-error p-3">
-          <AlertTriangle class="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
+          <AlertTriangle class="w-4 h-4 dbn-text-danger flex-shrink-0 mt-0.5" />
           <div class="space-y-1">
             <div>
               You are about to execute a <strong class="uppercase">{{ risk }}</strong> statement on
@@ -68,7 +65,7 @@ const canConfirm = computed(() => {
         </div>
 
         <div class="space-y-1">
-          <div class="text-[10px] uppercase dbn-muted font-semibold">SQL Preview</div>
+          <div class="text-[11px] uppercase dbn-muted font-semibold">SQL Preview</div>
           <pre class="max-h-40 overflow-auto rounded border dbn-border dbn-input p-2.5 font-mono text-[11px] whitespace-pre-wrap">{{ sql }}</pre>
         </div>
 
@@ -79,7 +76,7 @@ const canConfirm = computed(() => {
           </label>
           <input
             v-model="confirmInput"
-            class="w-full rounded border border-rose-500/40 dbn-input px-2.5 py-1.5 text-xs font-mono focus:outline-none"
+            class="w-full rounded border border-rose-500/40 dbn-input px-2.5 py-1.5 text-xs font-mono focus:ring-1 focus:ring-[var(--dbn-accent)]"
             placeholder="Type connection name or CONFIRM..."
             @keydown.enter.prevent="canConfirm && emit('confirm', true)"
           />
@@ -93,12 +90,12 @@ const canConfirm = computed(() => {
         <button
           type="button"
           :disabled="!canConfirm"
-          class="px-4 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-medium disabled:opacity-40"
+          class="px-4 py-1.5 rounded dbn-btn-danger font-medium disabled:opacity-40"
           @click="emit('confirm', risk === 'destructive')"
         >
           {{ risk === "destructive" ? "Execute Destructive SQL" : "Execute on Production" }}
         </button>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>

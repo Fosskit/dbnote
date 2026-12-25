@@ -154,7 +154,7 @@ def open_driver(config: ConnectionConfig) -> DatabaseDriver:
     from drivers.sqlite import SqliteDriver
 
     if config.driver == "sqlite":
-        return SqliteDriver(config.database_path or ":memory:")
+        return SqliteDriver(config.database_path or ":memory:", connection_id=config.id)
     if config.driver in ("mariadb", "mysql"):
         return MariaDbDriver(config)
     if config.driver == "clickhouse":
@@ -306,7 +306,7 @@ async def stream_transfer_table(
                                 data_type = cm.data_type
                             else:
                                 sample = [r[c_idx] if c_idx < len(r) else None for r in batch[:200]]
-                                data_type = infer_column_type(sample, target_config.driver)
+                                data_type, _ = infer_column_type(sample, target_config.driver)
                             eff_new_cols.append(
                                 ExcelNewColumnSpec(
                                     source_index=c_idx,
@@ -324,7 +324,7 @@ async def stream_transfer_table(
                                 )
                             )
                     elif not is_create and not eff_maps:
-                        eff_maps = [ExcelColumnMapping(source_index=i, target_column=c) for i, c in enumerate(cols)]
+                        eff_maps = [ExcelColumnMapping(source_index=i, source_name=c, target_column=c) for i, c in enumerate(cols)]
 
                     indices = (
                         [c.source_index for c in eff_new_cols if c.include and c.target_name.strip()]

@@ -200,6 +200,7 @@ class NotebookStore:
         self._root = data_dir / "notebook"
         self._pages_dir = self._root / "pages"
         self._snapshots_dir = self._root / "snapshots"
+        self._snapshots_index_path = self._snapshots_dir / "_index.json"
         self._library_path = self._root / "library.json"
 
     def load_library(self) -> NotebookLibrary:
@@ -266,6 +267,42 @@ class NotebookStore:
         lib.pages = [p for p in lib.pages if p.id != page_id]
         self._save_library(lib)
 
+    def _snapshot_index_entry(self, snap: NotebookSnapshot) -> dict:
+        return {
+            "id": snap.id,
+            "blockId": snap.block_id,
+            "pageId": snap.page_id,
+            "createdAt": snap.created_at,
+            "columns": snap.columns,
+            "totalRows": snap.total_rows,
+            "executionTimeMs": snap.execution_time_ms,
+            "sql": snap.sql,
+            "connectionId": snap.connection_id,
+            "database": snap.database,
+        }
+
+    def _load_snapshot_index(self) -> dict[str, dict]:
+        if self._snapshots_index_path.exists():
+            try:
+                raw = json.loads(self._snapshots_index_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    return raw
+            except Exception:
+                pass
+        index: dict[str, dict] = {}
+        if self._snapshots_dir.exists():
+            for path in self._snapshots_dir.glob("*.json"):
+                if path.name == "_index.json":
+                    continue
+                try:
+                    snap = NotebookSnapshot.model_validate_json(path.read_text(encoding="utf-8"))
+                    index[snap.id] = self._snapshot_index_entry(snap)
+                except Exception:
+                    continue
+            if index:
+                _write_json_atomic(self._snapshots_index_path, index)
+        return index
+
     def save_snapshot(self, snapshot: NotebookSnapshot) -> NotebookSnapshotMeta:
         _validate_id(snapshot.id)
         _validate_id(snapshot.block_id)
@@ -275,6 +312,9 @@ class NotebookStore:
             self._snapshots_dir / f"{snapshot.id}.json",
             snapshot.model_dump(by_alias=True),
         )
+        index = self._load_snapshot_index()
+        index[snapshot.id] = self._snapshot_index_entry(snapshot)
+        _write_json_atomic(self._snapshots_index_path, index)
         return NotebookSnapshotMeta(
             id=snapshot.id,
             block_id=snapshot.block_id,
@@ -319,6 +359,11 @@ class NotebookStore:
         path = self._snapshots_dir / f"{snapshot_id}.json"
         if path.exists():
             path.unlink()
+        if self._snapshots_index_path.exists():
+            index = self._load_snapshot_index()
+            if snapshot_id in index:
+                del index[snapshot_id]
+                _write_json_atomic(self._snapshots_index_path, index)
 
     def list_snapshots(self) -> list[SnapshotSummary]:
         lib = self.load_library()
@@ -332,32 +377,32 @@ class NotebookStore:
                     block_titles[b.id] = b.title
 
         summaries: list[SnapshotSummary] = []
-        if not self._snapshots_dir.exists():
-            return summaries
-        for path in self._snapshots_dir.glob("*.json"):
+        index = self._load_snapshot_index()
+        for entry in index.values():
             try:
-                snap = NotebookSnapshot.model_validate_json(path.read_text(encoding="utf-8"))
+                page_id = str(entry.get("pageId") or "")
+                block_id = str(entry.get("blockId") or "")
+                page_meta = page_meta_by_id.get(page_id)
+                nb = nb_by_id.get(page_meta.notebook_id) if page_meta else None
+                summaries.append(
+                    SnapshotSummary(
+                        id=str(entry["id"]),
+                        block_id=block_id,
+                        page_id=page_id,
+                        notebook_name=nb.name if nb else "Notebook",
+                        page_title=page_meta.title if page_meta else "Page",
+                        block_title=block_titles.get(block_id, "Query"),
+                        created_at=str(entry.get("createdAt") or ""),
+                        columns=list(entry.get("columns") or []),
+                        total_rows=int(entry.get("totalRows") or 0),
+                        execution_time_ms=int(entry.get("executionTimeMs") or 0),
+                        sql=str(entry.get("sql") or ""),
+                        connection_id=entry.get("connectionId"),
+                        database=entry.get("database"),
+                    )
+                )
             except Exception:
                 continue
-            page_meta = page_meta_by_id.get(snap.page_id)
-            nb = nb_by_id.get(page_meta.notebook_id) if page_meta else None
-            summaries.append(
-                SnapshotSummary(
-                    id=snap.id,
-                    block_id=snap.block_id,
-                    page_id=snap.page_id,
-                    notebook_name=nb.name if nb else "Notebook",
-                    page_title=page_meta.title if page_meta else "Page",
-                    block_title=block_titles.get(snap.block_id, "Query"),
-                    created_at=snap.created_at,
-                    columns=snap.columns,
-                    total_rows=snap.total_rows,
-                    execution_time_ms=snap.execution_time_ms,
-                    sql=snap.sql,
-                    connection_id=snap.connection_id,
-                    database=snap.database,
-                )
-            )
         summaries.sort(key=lambda s: s.created_at, reverse=True)
         return summaries
 
@@ -406,6 +451,6 @@ class QueryService:
             raise ValueError(f"Connection not found: {connection_id}")
         if conn.read_only:
             raise PermissionError("Connection is read-only; table edits are blocked.")
-        if conn.environment == "prod" and req.deletes and not req.allow_destructive:
-            raise PermissionError("Deleting rows on prod connection requires explicit confirmation.")
+        if conn.environment == "prod" and (req.inserts or req.updates or req.deletes) and not req.allow_destructive:
+            raise PermissionError("Mutating rows on prod connection requires explicit confirmation.")
         return await with_driver(conn, lambda drv: drv.apply_table_changes(table_name, req))

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { ChevronDown, ChevronRight } from "lucide-vue-next";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
 import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
+import { handleListKeydown } from "@/composables/useListKeyNav";
 import { api, type ConnectionConfig, type NotebookLibrary, type NotebookMeta } from "@/lib/api";
 
 const props = defineProps<{
@@ -22,6 +23,16 @@ const showCreateNotebook = ref(false);
 const newNotebookName = ref("");
 const newNotebookDiaryMode = ref(false);
 const search = ref("");
+const listRef = ref<HTMLElement | null>(null);
+
+watch(
+  () => props.activePageId,
+  () => {
+    void nextTick(() => {
+      listRef.value?.querySelector<HTMLElement>('[data-nav-active="true"]')?.scrollIntoView({ block: "nearest" });
+    });
+  },
+);
 const ctxMenu = reactive<{
   open: boolean;
   x: number;
@@ -216,9 +227,16 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
     </div>
 
     <!-- Collapsible Tree: Notebook -> Pages / Diary Entries -->
-    <div class="flex-1 overflow-y-auto p-1.5 space-y-1">
+    <div
+      ref="listRef"
+      tabindex="0"
+      class="flex-1 overflow-y-auto p-1.5 space-y-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
+      @keydown="handleListKeydown($event, listRef)"
+    >
       <div v-for="nb in filteredNotebooks" :key="nb.id" class="space-y-0.5">
         <div
+          data-nav-item
+          tabindex="-1"
           class="group flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
           @click="expandedNotebooks[nb.id] = !(expandedNotebooks[nb.id] ?? true)"
           @contextmenu.prevent="openNotebookMenu($event, nb)"
@@ -229,15 +247,15 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
             <AppIcon
               :name="nb.diaryMode ? 'diary' : 'notebook'"
               size-class="w-3.5 h-3.5 flex-shrink-0"
-              :class="nb.diaryMode ? 'text-amber-400' : 'text-indigo-400'"
+              :class="nb.diaryMode ? 'dbn-text-warning' : 'dbn-text-indigo'"
             />
             <span class="truncate">{{ nb.name }}</span>
           </span>
 
-          <span class="opacity-0 group-hover:opacity-100 flex items-center gap-0.5">
+          <span class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex items-center gap-0.5">
             <button
               type="button"
-              class="p-0.5 dbn-muted hover:opacity-100"
+              class="w-6 h-6 flex items-center justify-center rounded dbn-muted hover:opacity-100"
               :title="nb.diaryMode ? 'New Diary Entry (Now)' : 'New Page'"
               @click.stop="createPage(nb)"
             >
@@ -245,7 +263,7 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
             </button>
             <button
               type="button"
-              class="p-0.5 dbn-muted hover:opacity-100"
+              class="w-6 h-6 flex items-center justify-center rounded dbn-muted hover:opacity-100"
               :title="nb.diaryMode ? 'Switch to Standard Mode' : 'Switch to Diary Mode'"
               @click.stop="toggleNotebookDiaryMode(nb)"
             >
@@ -253,7 +271,7 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
             </button>
             <button
               type="button"
-              class="p-0.5 dbn-muted hover:text-rose-400"
+              class="w-6 h-6 flex items-center justify-center rounded dbn-muted hover:text-[var(--dbn-danger)]"
               title="Delete notebook"
               @click.stop="deleteNotebook(nb.id)"
             >
@@ -267,6 +285,9 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
             v-for="pg in pagesFor(nb.id)"
             :key="pg.id"
             role="button"
+            data-nav-item
+            tabindex="-1"
+            :data-nav-active="activePageId === pg.id ? 'true' : undefined"
             class="group flex items-center justify-between px-2 py-1 rounded border border-transparent cursor-pointer"
             :class="activePageId === pg.id ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
             @click="emit('open-page', { pageId: pg.id, title: pg.title, diaryMode: !!nb.diaryMode })"
@@ -276,13 +297,13 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
               <AppIcon
                 name="page"
                 size-class="w-3.5 h-3.5 flex-shrink-0"
-                :class="nb.diaryMode ? 'text-amber-400' : 'dbn-muted'"
+                :class="nb.diaryMode ? 'dbn-text-warning' : 'dbn-muted'"
               />
               <span class="truncate" :class="nb.diaryMode ? 'font-mono text-[11px]' : ''">{{ pg.title }}</span>
             </span>
             <button
               type="button"
-              class="opacity-0 group-hover:opacity-100 dbn-muted hover:text-rose-400 p-0.5"
+              class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:text-[var(--dbn-danger)] w-6 h-6 flex items-center justify-center rounded"
               title="Delete page"
               @click.stop="deletePage(pg.id)"
             >

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ArrowUpCircle, CheckCircle2, Download, ExternalLink, Loader2, RefreshCw, X } from "lucide-vue-next";
+import AppModal from "@/components/ui/AppModal.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import { api, type SystemVersionInfo, type UpdateCheckResult } from "@/lib/api";
 
@@ -97,18 +98,14 @@ watch(
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-    @mousedown.self="emit('close')"
-  >
+  <AppModal :open="open" aria-label="DBNote updates and info" @close="emit('close')">
     <div class="w-full max-w-lg rounded-xl border dbn-border dbn-panel shadow-2xl overflow-hidden text-xs">
       <header class="px-4 py-3 border-b dbn-border dbn-elevated flex items-center justify-between">
         <div class="flex items-center gap-2 font-semibold text-sm">
-          <ArrowUpCircle class="w-4 h-4 text-sky-400" />
+          <ArrowUpCircle class="w-4 h-4 dbn-text-info" />
           <span>DBNote Updates &amp; Info</span>
         </div>
-        <button type="button" class="p-1 rounded dbn-muted hover:opacity-100" @click="emit('close')">
+        <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('close')">
           <X class="w-4 h-4" />
         </button>
       </header>
@@ -116,15 +113,15 @@ watch(
       <div class="p-4 space-y-3">
         <div class="grid grid-cols-2 gap-3 p-3 rounded-lg border dbn-border dbn-elevated">
           <div>
-            <div class="text-[10px] dbn-muted uppercase">Current Version</div>
+            <div class="text-[11px] dbn-muted uppercase">Current Version</div>
             <div class="font-mono font-semibold text-sm">v{{ currentVersion }}</div>
           </div>
           <div>
-            <div class="text-[10px] dbn-muted uppercase">Platform / Mode</div>
+            <div class="text-[11px] dbn-muted uppercase">Platform / Mode</div>
             <div class="font-mono">{{ systemInfo?.platform || "windows" }} ({{ systemInfo?.frozen ? "Installed" : "Dev" }})</div>
           </div>
           <div class="col-span-2">
-            <div class="text-[10px] dbn-muted uppercase">Data Directory</div>
+            <div class="text-[11px] dbn-muted uppercase">Data Directory</div>
             <div class="font-mono text-[11px] truncate" :title="systemInfo?.dataDir">{{ systemInfo?.dataDir || ".dbnote-data" }}</div>
           </div>
         </div>
@@ -155,7 +152,7 @@ watch(
         <div v-if="checkResult" class="rounded-lg border dbn-border dbn-elevated p-3 space-y-2">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 font-semibold">
-              <ArrowUpCircle v-if="checkResult.updateAvailable" class="w-4 h-4 text-sky-400" />
+              <ArrowUpCircle v-if="checkResult.updateAvailable" class="w-4 h-4 dbn-text-info" />
               <CheckCircle2 v-else class="w-4 h-4 dbn-text-success" />
               <span>
                 {{
@@ -196,7 +193,7 @@ watch(
               v-if="downloadedPath"
               type="button"
               :disabled="applying"
-              class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+              class="px-3 py-1.5 rounded dbn-btn-success font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
               @click="applyNow"
             >
               <Loader2 v-if="applying" class="w-3.5 h-3.5 animate-spin" />
@@ -206,5 +203,5 @@ watch(
         </div>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>

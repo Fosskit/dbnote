@@ -18,14 +18,14 @@ const maxCategories = ref(25);
 const hoveredIdx = ref<number | null>(null);
 
 const PALETTE = [
-  "#38bdf8",
-  "#34d399",
-  "#a78bfa",
-  "#fbbf24",
-  "#f472b6",
-  "#fb7185",
-  "#22d3ee",
-  "#818cf8",
+  "var(--dbn-chart-1)",
+  "var(--dbn-chart-2)",
+  "var(--dbn-chart-3)",
+  "var(--dbn-chart-4)",
+  "var(--dbn-chart-5)",
+  "var(--dbn-chart-6)",
+  "var(--dbn-chart-7)",
+  "var(--dbn-chart-8)",
 ];
 
 const colOptions = computed<SelectOption<string>[]>(() =>
@@ -52,31 +52,40 @@ const seriesData = computed(() => {
   const yIdx = props.columns.indexOf(yCol.value);
   if (xIdx < 0) return [];
 
-  const buckets = new Map<string, number[]>();
+  const buckets = new Map<string, { count: number; nums: number[] }>();
   for (const r of props.rows) {
     const label = r[xIdx] === null || r[xIdx] === undefined ? "(null)" : String(r[xIdx]);
-    if (!buckets.has(label)) buckets.set(label, []);
-    const rawY = yIdx >= 0 ? Number(r[yIdx]) : 1;
-    buckets.get(label)!.push(Number.isFinite(rawY) ? rawY : 0);
+    if (!buckets.has(label)) buckets.set(label, { count: 0, nums: [] });
+    const bucket = buckets.get(label)!;
+    bucket.count++;
+    if (yIdx >= 0) {
+      const raw = r[yIdx];
+      if (raw !== null && raw !== undefined && String(raw).trim() !== "") {
+        const n = Number(raw);
+        if (Number.isFinite(n)) bucket.nums.push(n);
+      }
+    }
   }
 
   const out: Array<{ label: string; value: number; count: number }> = [];
-  for (const [label, vals] of buckets.entries()) {
+  for (const [label, bucket] of buckets.entries()) {
+    const { count, nums } = bucket;
     let val = 0;
-    if (aggKind.value === "count") val = vals.length;
-    else if (aggKind.value === "sum") val = vals.reduce((a, b) => a + b, 0);
-    else if (aggKind.value === "avg") val = vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length);
-    else if (aggKind.value === "min") val = Math.min(...vals);
-    else if (aggKind.value === "max") val = Math.max(...vals);
-    out.push({ label, value: Number(val.toFixed(2)), count: vals.length });
+    if (aggKind.value === "count") val = count;
+    else if (nums.length > 0) {
+      if (aggKind.value === "sum") val = nums.reduce((a, b) => a + b, 0);
+      else if (aggKind.value === "avg") val = nums.reduce((a, b) => a + b, 0) / nums.length;
+      else if (aggKind.value === "min") val = nums.reduce((a, b) => (b < a ? b : a), nums[0]);
+      else if (aggKind.value === "max") val = nums.reduce((a, b) => (b > a ? b : a), nums[0]);
+    }
+    out.push({ label, value: Number(val.toFixed(2)), count });
   }
   return out.slice(0, maxCategories.value);
 });
 
-const maxValue = computed(() => {
-  const vals = seriesData.value.map((d) => d.value);
-  return Math.max(1, ...vals);
-});
+const maxValue = computed(() =>
+  seriesData.value.reduce((acc, d) => (d.value > acc ? d.value : acc), 1),
+);
 
 const totalSum = computed(() =>
   Math.max(1e-9, seriesData.value.reduce((s, d) => s + Math.max(0, d.value), 0)),
@@ -140,19 +149,19 @@ const pieSlices = computed(() => {
     <!-- Chart Controls -->
     <div class="grid grid-cols-12 gap-2.5 p-2.5 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
       <div class="col-span-3 space-y-1">
-        <label class="text-[10px] dbn-muted uppercase">Chart Type</label>
+        <label class="text-[11px] dbn-muted uppercase">Chart Type</label>
         <AppSelect v-model="chartType" :options="chartTypeOptions" />
       </div>
       <div class="col-span-3 space-y-1">
-        <label class="text-[10px] dbn-muted uppercase">Category (X Axis)</label>
+        <label class="text-[11px] dbn-muted uppercase">Category (X Axis)</label>
         <AppSelect v-model="xCol" :options="colOptions" />
       </div>
       <div class="col-span-3 space-y-1">
-        <label class="text-[10px] dbn-muted uppercase">Value (Y Axis)</label>
+        <label class="text-[11px] dbn-muted uppercase">Value (Y Axis)</label>
         <AppSelect v-model="yCol" :options="colOptions" />
       </div>
       <div class="col-span-3 space-y-1">
-        <label class="text-[10px] dbn-muted uppercase">Aggregation</label>
+        <label class="text-[11px] dbn-muted uppercase">Aggregation</label>
         <AppSelect v-model="aggKind" :options="aggOptions" />
       </div>
     </div>
@@ -198,14 +207,14 @@ const pieSlices = computed(() => {
         <svg viewBox="0 0 760 270" class="w-full flex-1 min-h-[240px]">
           <line x1="48" y1="220" x2="710" y2="220" stroke="currentColor" stroke-opacity="0.2" />
           <line x1="48" y1="20" x2="48" y2="220" stroke="currentColor" stroke-opacity="0.2" />
-          <path v-if="chartType === 'area'" :d="areaPathStr" fill="#38bdf8" fill-opacity="0.2" />
-          <polyline :points="polylineStr" fill="none" stroke="#38bdf8" stroke-width="2.5" />
+          <path v-if="chartType === 'area'" :d="areaPathStr" fill="var(--dbn-chart-1)" fill-opacity="0.2" />
+          <polyline :points="polylineStr" fill="none" stroke="var(--dbn-chart-1)" stroke-width="2.5" />
           <g v-for="(pt, idx) in linePoints" :key="pt.label">
             <circle
               :cx="pt.x"
               :cy="pt.y"
               :r="hoveredIdx === idx ? 5.5 : 3.5"
-              fill="#38bdf8"
+              fill="var(--dbn-chart-1)"
               class="cursor-pointer"
               @mouseenter="hoveredIdx = idx"
               @mouseleave="hoveredIdx = null"

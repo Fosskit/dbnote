@@ -15,6 +15,7 @@ import {
   type UpdateCheckResult,
 } from "./lib/api";
 import AppIcon from "./components/ui/AppIcon.vue";
+import AppTooltip from "./components/ui/AppTooltip.vue";
 import type { SelectOption } from "./components/ui/AppSelect.vue";
 import QuickSearchModal, { type QuickSearchMode } from "./components/ui/QuickSearchModal.vue";
 import DockPanelContent from "./components/layout/DockPanelContent.vue";
@@ -47,6 +48,8 @@ const {
   isPanelVisible,
   togglePanel,
   movePanelToZone,
+  movePanelToNextZone,
+  effectiveZoneSize,
   setZoneSize,
   startDrag,
   endDrag,
@@ -109,15 +112,27 @@ function loadPersistedTabs(): OpenTab[] {
 const tabs = ref<OpenTab[]>(loadPersistedTabs());
 const activeTabId = ref<string | null>(localStorage.getItem(ACTIVE_TAB_KEY) || (tabs.value[0]?.id ?? null));
 
-const serializedTabsJson = computed(() => JSON.stringify(serializeTabsForWorkspace()));
+let tabsStorageTimer: ReturnType<typeof setTimeout> | null = null;
 
-watch(serializedTabsJson, (json) => {
+function persistTabsToLocalStorage() {
   try {
-    localStorage.setItem(OPEN_TABS_KEY, json);
+    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(serializeTabsForWorkspace()));
   } catch {
     // ignore storage quota errors
   }
-});
+}
+
+watch(
+  tabs,
+  () => {
+    if (tabsStorageTimer) clearTimeout(tabsStorageTimer);
+    tabsStorageTimer = setTimeout(() => {
+      tabsStorageTimer = null;
+      persistTabsToLocalStorage();
+    }, 500);
+  },
+  { deep: true },
+);
 
 const tabStripRef = ref<HTMLElement | null>(null);
 const tabElRefs = new Map<string, HTMLElement>();
@@ -142,7 +157,8 @@ watch(activeTabId, async (id) => {
   else localStorage.removeItem(ACTIVE_TAB_KEY);
   if (id) {
     await nextTick();
-    tabElRefs.get(id)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    const reducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    tabElRefs.get(id)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
   }
 });
 
@@ -543,6 +559,13 @@ function openSqlFileTab(payload: { path: string; content: string }) {
 
 function closeTab(id: string) {
   const idx = tabs.value.findIndex((t) => t.id === id);
+  const closing = idx >= 0 ? tabs.value[idx] : null;
+  if (closing?.running) {
+    closing.abortController?.abort();
+    if (closing.activeQueryId) {
+      void api.cancelQuery(closing.activeQueryId).catch(() => undefined);
+    }
+  }
   tabs.value = tabs.value.filter((t) => t.id !== id);
   if (activeTabId.value === id) {
     activeTabId.value = tabs.value[Math.max(0, idx - 1)]?.id ?? null;
@@ -651,12 +674,12 @@ const railPanels: Array<{
   title: string;
   activeColor: string;
 }> = [
-  { id: "explorer", icon: "database", title: "Connections & Database Explorer", activeColor: "text-sky-400" },
-  { id: "queries", icon: "query", title: "Saved Queries", activeColor: "text-cyan-400" },
-  { id: "notebooks", icon: "notebook", title: "Notebooks & Diary", activeColor: "text-indigo-400" },
-  { id: "sql-files", icon: "sql-files", title: "File Explorer", activeColor: "text-amber-400" },
-  { id: "snapshots", icon: "camera", title: "Snapshots & Data Analytics", activeColor: "text-pink-400" },
-  { id: "active-connections", icon: "activity", title: "Active Sessions & Pool Guard", activeColor: "text-emerald-400" },
+  { id: "explorer", icon: "database", title: "Connections & Database Explorer", activeColor: "dbn-text-info" },
+  { id: "queries", icon: "query", title: "Saved Queries", activeColor: "dbn-text-info" },
+  { id: "notebooks", icon: "notebook", title: "Notebooks & Diary", activeColor: "dbn-text-indigo" },
+  { id: "sql-files", icon: "sql-files", title: "File Explorer", activeColor: "dbn-text-warning" },
+  { id: "snapshots", icon: "camera", title: "Snapshots & Data Analytics", activeColor: "dbn-text-danger" },
+  { id: "active-connections", icon: "activity", title: "Active Sessions & Pool Guard", activeColor: "dbn-text-success" },
 ];
 
 const explorerExpandedConns = ref<string[]>([]);
@@ -724,6 +747,11 @@ function scheduleWorkspaceSave() {
 }
 
 function flushWorkspaceSave() {
+  if (tabsStorageTimer) {
+    clearTimeout(tabsStorageTimer);
+    tabsStorageTimer = null;
+    persistTabsToLocalStorage();
+  }
   if (!workspaceHydrated) return;
   if (workspaceSaveTimer) {
     clearTimeout(workspaceSaveTimer);
@@ -742,7 +770,7 @@ function flushWorkspaceSave() {
 }
 
 watch(
-  [serializedTabsJson, activeTabId, activeConnectionId, panels, zoneSizes, themeMode, grayScale, accentColor, iconTheme, radiusPreset, khmerFont, generalFont, consoleFont],
+  [tabs, activeTabId, activeConnectionId, panels, zoneSizes, themeMode, grayScale, accentColor, iconTheme, radiusPreset, khmerFont, generalFont, consoleFont],
   () => {
     scheduleWorkspaceSave();
   },
@@ -794,9 +822,49 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   flushWorkspaceSave();
+  window.removeEventListener("pywebviewready", detectDesktopControls);
   window.removeEventListener("beforeunload", flushWorkspaceSave);
   window.removeEventListener("keydown", handleGlobalShortcut, true);
 });
+
+const dockCommonProps = computed(() => ({
+  draggingPanelId: draggingPanelId.value,
+  groups: groups.value,
+  connections: connections.value,
+  savedQueries: savedQueries.value,
+  activeConnectionId: activeConnectionId.value,
+  copiedTable: copiedTable.value,
+  activeExplorerTable: activeExplorerTable.value,
+  activeQueryId: activeTab.value?.savedQueryId ?? null,
+  activePageId: activeTab.value?.notebookPageId ?? null,
+}));
+
+const dockCommonListeners = {
+  startDrag,
+  endDrag,
+  dropZone: (z: Parameters<typeof movePanelToZone>[1]) => movePanelToZone(draggingPanelId.value!, z),
+  closePanel: togglePanel,
+  cycleZone: movePanelToNextZone,
+  registerRef: registerSidebarRef,
+  openDrivers: () => { driversDialogOpen.value = true; },
+  importExcel: (ev?: { connectionId?: string; database?: string }) => openExcelImport(ev?.connectionId, ev?.database),
+  newConnection: () => { editingConn.value = null; connDialogOpen.value = true; },
+  editConnection: (c: ConnectionConfig) => { editingConn.value = c; connDialogOpen.value = true; },
+  selectConnection: (id: string) => { activeConnectionId.value = id; },
+  expandedChange: handleExplorerExpandedChange,
+  newQuery: (p?: Parameters<typeof createNewQuery>[0]) => createNewQuery(p),
+  openTable: openTableTab,
+  openTableDetails: openTableDetailsTab,
+  copyTable: handleCopyTable,
+  pasteTable: openPasteTable,
+  refresh,
+  openQuery: openSavedQueryTab,
+  deleteQuery: deleteSavedQuery,
+  openPage: openNotebookPageTab,
+  pageDeleted: closeNotebookPageTab,
+  openFile: openSqlFileTab,
+  openSnapshot: openSnapshotTab,
+};
 </script>
 
 <template>
@@ -809,8 +877,8 @@ onBeforeUnmount(() => {
     >
       <div class="flex items-center gap-2 pointer-events-none">
         <img src="/logo.png" alt="DBNote" class="w-5 h-5 rounded object-contain" />
-        <span class="text-xs font-semibold tracking-tight">DBNote</span>
-        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded dbn-elevated border dbn-border dbn-muted">
+        <h1 class="text-xs font-semibold tracking-tight">DBNote</h1>
+        <span class="text-[11px] font-mono px-1.5 py-0.5 rounded dbn-elevated border dbn-border dbn-muted">
           v{{ systemInfo?.version || "0.2.0-beta.4" }}
         </span>
       </div>
@@ -818,7 +886,8 @@ onBeforeUnmount(() => {
       <div v-if="hasDesktopControls" class="flex items-center h-full">
         <button
           type="button"
-          class="h-full w-11 flex items-center justify-center dbn-muted hover:opacity-100 hover:bg-white/10 transition-colors"
+          aria-label="Minimize"
+          class="h-full w-11 flex items-center justify-center dbn-muted hover:opacity-100 dbn-hover transition-colors"
           title="Minimize"
           @click.stop="windowMinimize"
           @dblclick.stop
@@ -827,7 +896,8 @@ onBeforeUnmount(() => {
         </button>
         <button
           type="button"
-          class="h-full w-11 flex items-center justify-center dbn-muted hover:opacity-100 hover:bg-white/10 transition-colors"
+          :aria-label="isMaximized ? 'Restore' : 'Maximize'"
+          class="h-full w-11 flex items-center justify-center dbn-muted hover:opacity-100 dbn-hover transition-colors"
           :title="isMaximized ? 'Restore' : 'Maximize'"
           @click.stop="windowToggleMaximize"
           @dblclick.stop
@@ -837,6 +907,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           type="button"
+          aria-label="Close"
           class="h-full w-11 flex items-center justify-center dbn-muted hover:bg-rose-600 hover:text-white transition-colors"
           title="Close"
           @click.stop="windowClose"
@@ -850,13 +921,15 @@ onBeforeUnmount(() => {
     <!-- Main Dockable Workbench -->
     <div class="flex flex-1 min-h-0 overflow-hidden">
       <!-- Far-Left Activity Rail (Pure Panel Toggles) -->
-      <nav class="w-11 flex-shrink-0 border-r dbn-border dbn-rail flex flex-col items-center justify-between py-2.5">
+      <nav aria-label="Workspace panels" class="w-11 flex-shrink-0 border-r dbn-border dbn-rail flex flex-col items-center justify-between py-2.5">
         <div class="flex flex-col items-center gap-2">
           <button
             v-for="item in railPanels"
             :key="item.id"
             type="button"
-            class="w-8 h-8 rounded-md flex items-center justify-center transition-all"
+            :aria-label="item.title"
+            :aria-pressed="isPanelVisible(item.id)"
+            class="w-8 h-8 rounded-md flex items-center justify-center transition-colors"
             :class="
               isPanelVisible(item.id)
                 ? 'dbn-elevated border dbn-border opacity-100'
@@ -872,15 +945,17 @@ onBeforeUnmount(() => {
         <div class="flex flex-col items-center gap-2">
           <button
             type="button"
+            aria-label="Tools & Automation Hub"
             class="w-8 h-8 rounded-md flex items-center justify-center dbn-muted hover:opacity-90"
             title="Tools &amp; Automation Hub"
             @click="toolsPopupOpen = true"
           >
-            <Wrench class="w-4 h-4 text-amber-400" />
+            <Wrench class="w-4 h-4 dbn-text-warning" />
           </button>
           <button
             type="button"
-            class="w-8 h-8 rounded-md flex items-center justify-center text-violet-400 opacity-80 hover:opacity-100"
+            aria-label="Appearance & Icon Themes"
+            class="w-8 h-8 rounded-md flex items-center justify-center dbn-text-violet opacity-80 hover:opacity-100"
             title="Appearance & Icon Themes"
             @click="appearanceDialogOpen = true"
           >
@@ -888,6 +963,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
+            aria-label="Driver Manager"
             class="w-8 h-8 rounded-md flex items-center justify-center text-teal-400 opacity-80 hover:opacity-100"
             title="Driver Manager"
             @click="driversDialogOpen = true"
@@ -904,80 +980,20 @@ onBeforeUnmount(() => {
           <DockPanelContent
             zone="left"
             :panels="panelsInZone('left')"
-            :size="zoneSizes.left"
-            :dragging-panel-id="draggingPanelId"
-            :groups="groups"
-            :connections="connections"
-            :saved-queries="savedQueries"
-            :active-connection-id="activeConnectionId"
-            :copied-table="copiedTable"
-            :active-explorer-table="activeExplorerTable"
-            :active-query-id="activeTab?.savedQueryId ?? null"
-            :active-page-id="activeTab?.notebookPageId ?? null"
-            @start-drag="startDrag"
-            @end-drag="endDrag"
-            @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-            @close-panel="togglePanel"
+            :size="effectiveZoneSize('left')"
+            v-bind="dockCommonProps"
+            v-on="dockCommonListeners"
             @resize="setZoneSize('left', $event)"
-            @register-ref="registerSidebarRef"
-            @open-drivers="driversDialogOpen = true"
-            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-            @new-connection="editingConn = null; connDialogOpen = true"
-            @edit-connection="editingConn = $event; connDialogOpen = true"
-            @select-connection="activeConnectionId = $event"
-            @expanded-change="handleExplorerExpandedChange"
-            @new-query="createNewQuery($event)"
-            @open-table="openTableTab"
-            @open-table-details="openTableDetailsTab"
-            @copy-table="handleCopyTable"
-            @paste-table="openPasteTable"
-            @refresh="refresh"
-            @open-query="openSavedQueryTab"
-            @delete-query="deleteSavedQuery"
-            @open-page="openNotebookPageTab"
-            @page-deleted="closeNotebookPageTab"
-            @open-file="openSqlFileTab"
-            @open-snapshot="openSnapshotTab($event)"
           />
 
           <!-- Zone: INNER-LEFT -->
           <DockPanelContent
             zone="inner-left"
             :panels="panelsInZone('inner-left')"
-            :size="zoneSizes['inner-left']"
-            :dragging-panel-id="draggingPanelId"
-            :groups="groups"
-            :connections="connections"
-            :saved-queries="savedQueries"
-            :active-connection-id="activeConnectionId"
-            :copied-table="copiedTable"
-            :active-explorer-table="activeExplorerTable"
-            :active-query-id="activeTab?.savedQueryId ?? null"
-            :active-page-id="activeTab?.notebookPageId ?? null"
-            @start-drag="startDrag"
-            @end-drag="endDrag"
-            @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-            @close-panel="togglePanel"
+            :size="effectiveZoneSize('inner-left')"
+            v-bind="dockCommonProps"
+            v-on="dockCommonListeners"
             @resize="setZoneSize('inner-left', $event)"
-            @register-ref="registerSidebarRef"
-            @open-drivers="driversDialogOpen = true"
-            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-            @new-connection="editingConn = null; connDialogOpen = true"
-            @edit-connection="editingConn = $event; connDialogOpen = true"
-            @select-connection="activeConnectionId = $event"
-            @expanded-change="handleExplorerExpandedChange"
-            @new-query="createNewQuery($event)"
-            @open-table="openTableTab"
-            @open-table-details="openTableDetailsTab"
-            @copy-table="handleCopyTable"
-            @paste-table="openPasteTable"
-            @refresh="refresh"
-            @open-query="openSavedQueryTab"
-            @delete-query="deleteSavedQuery"
-            @open-page="openNotebookPageTab"
-            @page-deleted="closeNotebookPageTab"
-            @open-file="openSqlFileTab"
-            @open-snapshot="openSnapshotTab($event)"
           />
 
           <!-- CENTER CONTENT AREA (Tabs + Active View + Inner-Bottom) -->
@@ -988,6 +1004,8 @@ onBeforeUnmount(() => {
             <div
               v-if="tabs.length > 0"
               ref="tabStripRef"
+              role="tablist"
+              aria-label="Open workspace tabs"
               class="h-9 border-b dbn-border dbn-panel px-1.5 flex items-center gap-1 overflow-x-auto overflow-y-hidden flex-shrink-0 dbn-no-scrollbar"
               @wheel.prevent="handleTabStripWheel"
             >
@@ -995,20 +1013,31 @@ onBeforeUnmount(() => {
                 v-for="tab in tabs"
                 :key="tab.id"
                 :ref="(el) => setTabElRef(tab.id, el)"
-                role="button"
-                class="h-7 flex items-center gap-1.5 px-2.5 rounded text-xs flex-shrink-0 border whitespace-nowrap select-none transition-colors"
+                class="h-7 flex items-center rounded text-xs flex-shrink-0 border whitespace-nowrap select-none transition-colors"
                 :class="
                   activeTab?.id === tab.id
                     ? 'dbn-elevated dbn-accent-active font-medium'
-                    : 'border-transparent dbn-muted hover:opacity-95 hover:bg-black/5 dark:hover:bg-white/5'
+                    : 'border-transparent dbn-muted hover:opacity-95 dbn-hover-subtle'
                 "
-                @click="activeTabId = tab.id"
               >
-                <AppIcon v-if="tab.kind === 'table'" name="table" size-class="w-3.5 h-3.5 text-emerald-400" />
-                <AppIcon v-else-if="tab.kind === 'notebook-page'" name="notebook" size-class="w-3.5 h-3.5 text-indigo-400" />
-                <AppIcon v-else name="query" size-class="w-3.5 h-3.5 text-cyan-400" />
-                <span>{{ tab.title }}</span>
-                <button type="button" class="hover:text-rose-400 ml-1" @click.stop="closeTab(tab.id)">
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="activeTab?.id === tab.id"
+                  class="flex items-center gap-1.5 pl-2.5 pr-1 h-full"
+                  @click="activeTabId = tab.id"
+                >
+                  <AppIcon v-if="tab.kind === 'table'" name="table" size-class="w-3.5 h-3.5 dbn-text-success" />
+                  <AppIcon v-else-if="tab.kind === 'notebook-page'" name="notebook" size-class="w-3.5 h-3.5 dbn-text-indigo" />
+                  <AppIcon v-else name="query" size-class="w-3.5 h-3.5 dbn-text-info" />
+                  <span>{{ tab.title }}</span>
+                </button>
+                <button
+                  type="button"
+                  :aria-label="`Close ${tab.title}`"
+                  class="w-6 h-6 flex items-center justify-center rounded hover:text-[var(--dbn-danger)] dbn-hover mr-0.5"
+                  @click.stop="closeTab(tab.id)"
+                >
                   <X class="w-3 h-3" />
                 </button>
               </div>
@@ -1041,6 +1070,8 @@ onBeforeUnmount(() => {
                 v-else-if="activeTab.kind === 'table-details' && activeTab.tableName"
                 :key="activeTab.id"
                 :connection-id="activeTab.connectionId"
+                :connection-name="connections.find((c) => c.id === activeTab.connectionId)?.name"
+                :environment="connections.find((c) => c.id === activeTab.connectionId)?.environment"
                 :database="activeTab.database"
                 :table-name="activeTab.tableName"
                 :initial-sub-tab="activeTab.tableDetailSubTab"
@@ -1076,6 +1107,7 @@ onBeforeUnmount(() => {
 
               <QueryTabView
                 v-else
+                :key="activeTab.id"
                 :tab="activeTab"
                 :active-connection-id="activeConnectionId"
                 :active-connection="activeConnection"
@@ -1093,6 +1125,7 @@ onBeforeUnmount(() => {
                 @commit-tx="commitManualTx"
                 @rollback-tx="rollbackManualTx"
                 @export-to-table="openExportRowsToTable($event)"
+                @clear-result="activeTab.result = null; activeTab.error = null"
               />
             </main>
               </div>
@@ -1103,40 +1136,10 @@ onBeforeUnmount(() => {
               zone="inner-bottom"
               orientation="horizontal"
               :panels="panelsInZone('inner-bottom')"
-              :size="zoneSizes['inner-bottom']"
-              :dragging-panel-id="draggingPanelId"
-              :groups="groups"
-              :connections="connections"
-              :saved-queries="savedQueries"
-              :active-connection-id="activeConnectionId"
-              :copied-table="copiedTable"
-              :active-explorer-table="activeExplorerTable"
-              :active-query-id="activeTab?.savedQueryId ?? null"
-              :active-page-id="activeTab?.notebookPageId ?? null"
-              @start-drag="startDrag"
-              @end-drag="endDrag"
-              @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-              @close-panel="togglePanel"
+              :size="effectiveZoneSize('inner-bottom')"
+              v-bind="dockCommonProps"
+              v-on="dockCommonListeners"
               @resize="setZoneSize('inner-bottom', $event)"
-              @register-ref="registerSidebarRef"
-              @open-drivers="driversDialogOpen = true"
-              @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-              @new-connection="editingConn = null; connDialogOpen = true"
-              @edit-connection="editingConn = $event; connDialogOpen = true"
-              @select-connection="activeConnectionId = $event"
-              @expanded-change="handleExplorerExpandedChange"
-              @new-query="createNewQuery($event)"
-              @open-table="openTableTab"
-              @open-table-details="openTableDetailsTab"
-              @copy-table="handleCopyTable"
-              @paste-table="openPasteTable"
-              @refresh="refresh"
-              @open-query="openSavedQueryTab"
-              @delete-query="deleteSavedQuery"
-              @open-page="openNotebookPageTab"
-              @page-deleted="closeNotebookPageTab"
-              @open-file="openSqlFileTab"
-              @open-snapshot="openSnapshotTab($event)"
             />
           </div>
 
@@ -1144,80 +1147,20 @@ onBeforeUnmount(() => {
           <DockPanelContent
             zone="inner-right"
             :panels="panelsInZone('inner-right')"
-            :size="zoneSizes['inner-right']"
-            :dragging-panel-id="draggingPanelId"
-            :groups="groups"
-            :connections="connections"
-            :saved-queries="savedQueries"
-            :active-connection-id="activeConnectionId"
-            :copied-table="copiedTable"
-            :active-explorer-table="activeExplorerTable"
-            :active-query-id="activeTab?.savedQueryId ?? null"
-            :active-page-id="activeTab?.notebookPageId ?? null"
-            @start-drag="startDrag"
-            @end-drag="endDrag"
-            @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-            @close-panel="togglePanel"
+            :size="effectiveZoneSize('inner-right')"
+            v-bind="dockCommonProps"
+            v-on="dockCommonListeners"
             @resize="setZoneSize('inner-right', $event)"
-            @register-ref="registerSidebarRef"
-            @open-drivers="driversDialogOpen = true"
-            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-            @new-connection="editingConn = null; connDialogOpen = true"
-            @edit-connection="editingConn = $event; connDialogOpen = true"
-            @select-connection="activeConnectionId = $event"
-            @expanded-change="handleExplorerExpandedChange"
-            @new-query="createNewQuery($event)"
-            @open-table="openTableTab"
-            @open-table-details="openTableDetailsTab"
-            @copy-table="handleCopyTable"
-            @paste-table="openPasteTable"
-            @refresh="refresh"
-            @open-query="openSavedQueryTab"
-            @delete-query="deleteSavedQuery"
-            @open-page="openNotebookPageTab"
-            @page-deleted="closeNotebookPageTab"
-            @open-file="openSqlFileTab"
-            @open-snapshot="openSnapshotTab($event)"
           />
 
           <!-- Zone: RIGHT -->
           <DockPanelContent
             zone="right"
             :panels="panelsInZone('right')"
-            :size="zoneSizes.right"
-            :dragging-panel-id="draggingPanelId"
-            :groups="groups"
-            :connections="connections"
-            :saved-queries="savedQueries"
-            :active-connection-id="activeConnectionId"
-            :copied-table="copiedTable"
-            :active-explorer-table="activeExplorerTable"
-            :active-query-id="activeTab?.savedQueryId ?? null"
-            :active-page-id="activeTab?.notebookPageId ?? null"
-            @start-drag="startDrag"
-            @end-drag="endDrag"
-            @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-            @close-panel="togglePanel"
+            :size="effectiveZoneSize('right')"
+            v-bind="dockCommonProps"
+            v-on="dockCommonListeners"
             @resize="setZoneSize('right', $event)"
-            @register-ref="registerSidebarRef"
-            @open-drivers="driversDialogOpen = true"
-            @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-            @new-connection="editingConn = null; connDialogOpen = true"
-            @edit-connection="editingConn = $event; connDialogOpen = true"
-            @select-connection="activeConnectionId = $event"
-            @expanded-change="handleExplorerExpandedChange"
-            @new-query="createNewQuery($event)"
-            @open-table="openTableTab"
-            @open-table-details="openTableDetailsTab"
-            @copy-table="handleCopyTable"
-            @paste-table="openPasteTable"
-            @refresh="refresh"
-            @open-query="openSavedQueryTab"
-            @delete-query="deleteSavedQuery"
-            @open-page="openNotebookPageTab"
-            @page-deleted="closeNotebookPageTab"
-            @open-file="openSqlFileTab"
-            @open-snapshot="openSnapshotTab($event)"
           />
         </div>
 
@@ -1226,40 +1169,10 @@ onBeforeUnmount(() => {
           zone="bottom"
           orientation="horizontal"
           :panels="panelsInZone('bottom')"
-          :size="zoneSizes.bottom"
-          :dragging-panel-id="draggingPanelId"
-          :groups="groups"
-          :connections="connections"
-          :saved-queries="savedQueries"
-          :active-connection-id="activeConnectionId"
-          :copied-table="copiedTable"
-          :active-explorer-table="activeExplorerTable"
-          :active-query-id="activeTab?.savedQueryId ?? null"
-          :active-page-id="activeTab?.notebookPageId ?? null"
-          @start-drag="startDrag"
-          @end-drag="endDrag"
-          @drop-zone="movePanelToZone(draggingPanelId!, $event)"
-          @close-panel="togglePanel"
+          :size="effectiveZoneSize('bottom')"
+          v-bind="dockCommonProps"
+          v-on="dockCommonListeners"
           @resize="setZoneSize('bottom', $event)"
-          @register-ref="registerSidebarRef"
-          @open-drivers="driversDialogOpen = true"
-          @import-excel="openExcelImport($event?.connectionId, $event?.database)"
-          @new-connection="editingConn = null; connDialogOpen = true"
-          @edit-connection="editingConn = $event; connDialogOpen = true"
-          @select-connection="activeConnectionId = $event"
-          @expanded-change="handleExplorerExpandedChange"
-          @new-query="createNewQuery($event)"
-          @open-table="openTableTab"
-          @open-table-details="openTableDetailsTab"
-          @copy-table="handleCopyTable"
-          @paste-table="openPasteTable"
-          @refresh="refresh"
-          @open-query="openSavedQueryTab"
-          @delete-query="deleteSavedQuery"
-          @open-page="openNotebookPageTab"
-          @page-deleted="closeNotebookPageTab"
-          @open-file="openSqlFileTab"
-          @open-snapshot="openSnapshotTab($event)"
         />
       </div>
     </div>
@@ -1273,12 +1186,12 @@ onBeforeUnmount(() => {
           <span>({{ activeConnection.driver }})</span>
         </span>
         <span v-else class="flex-shrink-0">No active connection</span>
-        <span v-if="activeTx?.inTransaction" class="text-amber-400 flex-shrink-0">
+        <span v-if="activeTx?.inTransaction" class="dbn-text-warning flex-shrink-0">
           Manual Tx ({{ activeTx.pendingStatements }} pending)
         </span>
         <span
           v-if="copiedTableWithName"
-          class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 truncate max-w-[360px]"
+          class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-500/15 dbn-text-info border border-sky-500/30 truncate max-w-[360px]"
           title="Copied table ready to paste (Ctrl+V or right-click target database)"
         >
           <ClipboardCopy class="w-3 h-3 flex-shrink-0" />
@@ -1294,8 +1207,8 @@ onBeforeUnmount(() => {
       <div class="flex items-center gap-2 flex-shrink-0">
         <button
           type="button"
-          class="px-2 py-0.5 rounded hover:bg-white/5 inline-flex items-center gap-1 transition-colors"
-          :class="runningJobsCount > 0 ? 'text-sky-400 font-medium' : ''"
+          class="px-2 py-0.5 rounded dbn-hover-subtle inline-flex items-center gap-1 transition-colors"
+          :class="runningJobsCount > 0 ? 'dbn-text-info font-medium' : ''"
           title="Toggle Floating Progress Panel"
           @click="floatingProgressOpen = !floatingProgressOpen"
         >
@@ -1312,7 +1225,7 @@ onBeforeUnmount(() => {
           <span>DBNote v{{ systemInfo?.version || "0.2.0-beta.4" }}</span>
           <span
             v-if="availableUpdate?.updateAvailable"
-            class="px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-400 text-[10px] font-sans font-medium"
+            class="px-1.5 py-0.5 rounded-full bg-sky-500/20 dbn-text-info text-[11px] font-sans font-medium"
           >
             Update v{{ availableUpdate.latestVersion }}
           </span>
@@ -1357,7 +1270,6 @@ onBeforeUnmount(() => {
           refresh();
         }
       "
-      @open-table="openTableTab($event)"
     />
     <AppearanceDialog v-model:open="appearanceDialogOpen" />
     <UpdateDialog
@@ -1431,5 +1343,6 @@ onBeforeUnmount(() => {
         }
       "
     />
+    <AppTooltip />
   </div>
 </template>

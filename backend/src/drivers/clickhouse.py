@@ -70,7 +70,7 @@ class ClickHouseDriver:
                 finally:
                     kill_client.close()
 
-            register_query_canceller(query_id, _cancel)
+            register_query_canceller(query_id, _cancel, connection_id=self._config.id)
         try:
             res = client.query(sql, query_id=query_id) if query_id else client.query(sql)
             columns = list(res.column_names or [])
@@ -128,17 +128,25 @@ class ClickHouseDriver:
             client.close()
 
     def _fetch_rows_sync(
-        self, table_name: str, offset: int, limit: int, database: str | None = None
+        self,
+        table_name: str,
+        offset: int,
+        limit: int,
+        database: str | None = None,
+        where_clause: str | None = None,
+        order_by: str | None = None,
     ) -> TableRowsPage:
         db_name = database or self._config.database or "default"
         q = _qualify_backtick(table_name, db_name)
         safe_limit = min(max(limit, 1), 500)
         safe_offset = max(offset, 0)
+        where_sql = f" WHERE {where_clause}" if where_clause and where_clause.strip() else ""
+        order_sql = f" ORDER BY {order_by}" if order_by and order_by.strip() else ""
         client = self._client(db_name)
         try:
-            count_res = client.query(f"SELECT count() FROM {q}")
+            count_res = client.query(f"SELECT count() FROM {q}{where_sql}")
             total = int(count_res.result_rows[0][0]) if count_res.result_rows else 0
-            res = client.query(f"SELECT * FROM {q} LIMIT {safe_limit} OFFSET {safe_offset}")
+            res = client.query(f"SELECT * FROM {q}{where_sql}{order_sql} LIMIT {safe_limit} OFFSET {safe_offset}")
             return TableRowsPage(
                 table_name=table_name,
                 columns=list(res.column_names or []),
@@ -174,7 +182,9 @@ class ClickHouseDriver:
         where_clause: str | None = None,
         order_by: str | None = None,
     ) -> TableRowsPage:
-        return await asyncio.to_thread(self._fetch_rows_sync, table_name, offset, limit, database)
+        return await asyncio.to_thread(
+            self._fetch_rows_sync, table_name, offset, limit, database, where_clause, order_by
+        )
 
     async def apply_table_changes(
         self, table_name: str, req: TableMutationRequest
@@ -270,6 +280,11 @@ class ClickHouseDriver:
                 yield payload
         finally:
             stop_event.set()
+            while not queue.empty():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
 
     def create_batch_writer(
         self,

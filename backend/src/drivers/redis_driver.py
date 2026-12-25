@@ -8,21 +8,10 @@ from typing import Any
 from drivers.base import DriverNotInstalledError
 from models import (
     ConnectionConfig,
-    ConnectionTestResult,
-    ExcelColumnMapping,
-    ExcelImportRequest,
-    ExcelImportResult,
-    ExcelNewColumnSpec,
-    TableAlterRequest,
     TableColumnInfo,
-    TableDetails,
-    TableForeignKeyInfo,
-    TableIndexInfo,
     TableMutationRequest,
     TableMutationResult,
     TableRowsPage,
-    TableTriggerInfo,
-    TransferStrategy,
 )
 
 
@@ -60,7 +49,7 @@ class RedisDriver:
             lines = [
                 ln.strip()
                 for ln in command_text.splitlines()
-                if ln.strip() and not ln.strip().startswith("#")
+                if ln.strip() and not ln.strip().startswith("#") and not ln.strip().startswith("--")
             ]
             if not lines:
                 return [], [], 0, "Empty Redis command"
@@ -83,8 +72,14 @@ class RedisDriver:
     def _list_tables_sync(self, database: str | None = None) -> list[str]:
         client = self._client(database)
         try:
-            _, keys = client.scan(cursor=0, count=200)
-            return [str(k) for k in keys]
+            collected: list[str] = []
+            cursor = 0
+            while True:
+                cursor, keys = client.scan(cursor=cursor, count=200)
+                collected.extend(str(k) for k in keys)
+                if cursor == 0 or len(collected) >= 200:
+                    break
+            return collected[:200]
         finally:
             client.close()
 

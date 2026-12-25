@@ -60,12 +60,12 @@ export const ACCENT_COLORS: Array<{
   hoverHex: string;
   softHex: string;
 }> = [
-  { id: "indigo", label: "Indigo", hex: "#4f46e5", hoverHex: "#6366f1", softHex: "rgb(79 70 229 / 0.18)" },
-  { id: "blue", label: "Blue", hex: "#2563eb", hoverHex: "#3b82f6", softHex: "rgb(37 99 235 / 0.18)" },
-  { id: "emerald", label: "Emerald", hex: "#059669", hoverHex: "#10b981", softHex: "rgb(5 150 105 / 0.18)" },
-  { id: "amber", label: "Amber", hex: "#d97706", hoverHex: "#f59e0b", softHex: "rgb(217 119 6 / 0.18)" },
-  { id: "rose", label: "Rose", hex: "#e11d48", hoverHex: "#f43f5e", softHex: "rgb(225 29 72 / 0.18)" },
-  { id: "violet", label: "Violet", hex: "#7c3aed", hoverHex: "#8b5cf6", softHex: "rgb(124 58 237 / 0.18)" },
+  { id: "indigo", label: "Indigo", hex: "#4f46e5", hoverHex: "#4338ca", softHex: "rgb(79 70 229 / 0.18)" },
+  { id: "blue", label: "Blue", hex: "#2563eb", hoverHex: "#1d4ed8", softHex: "rgb(37 99 235 / 0.18)" },
+  { id: "emerald", label: "Emerald", hex: "#047857", hoverHex: "#065f46", softHex: "rgb(5 150 105 / 0.18)" },
+  { id: "amber", label: "Amber", hex: "#b45309", hoverHex: "#92400e", softHex: "rgb(217 119 6 / 0.18)" },
+  { id: "rose", label: "Rose", hex: "#e11d48", hoverHex: "#be123c", softHex: "rgb(225 29 72 / 0.18)" },
+  { id: "violet", label: "Violet", hex: "#7c3aed", hoverHex: "#6d28d9", softHex: "rgb(124 58 237 / 0.18)" },
 ];
 
 export const ICON_THEMES: Array<{ id: IconThemeId; label: string; description: string }> = [
@@ -209,7 +209,42 @@ const khmerFont = ref<string>(localStorage.getItem(KHMER_FONT_KEY) || KHMER_FONT
 const generalFont = ref<string>(localStorage.getItem(GENERAL_FONT_KEY) || GENERAL_FONT_OPTIONS[0].value);
 const consoleFont = ref<string>(localStorage.getItem(CONSOLE_FONT_KEY) || CONSOLE_FONT_OPTIONS[0].value);
 
+const loadedFontKeys = new Set<string>();
+
+function loadSelectedFonts() {
+  const selections = `${generalFont.value} ${khmerFont.value} ${consoleFont.value}`;
+  const loadOnce = (key: string, loader: () => Promise<unknown>) => {
+    if (loadedFontKeys.has(key)) return;
+    loadedFontKeys.add(key);
+    void loader().catch(() => undefined);
+  };
+
+  if (selections.includes("Roboto")) {
+    loadOnce("roboto", () => Promise.all([import("@fontsource/roboto/400.css"), import("@fontsource/roboto/500.css")]));
+  }
+  if (selections.includes('"Noto Sans"')) {
+    loadOnce("noto-sans", () => Promise.all([import("@fontsource/noto-sans/400.css"), import("@fontsource/noto-sans/600.css")]));
+  }
+  if (selections.includes("Noto Sans Khmer")) {
+    loadOnce("noto-sans-khmer", () =>
+      Promise.all([import("@fontsource/noto-sans-khmer/400.css"), import("@fontsource/noto-sans-khmer/600.css")]),
+    );
+  }
+  if (selections.includes("Kantumruy Pro")) {
+    loadOnce("kantumruy-pro", () =>
+      Promise.all([import("@fontsource/kantumruy-pro/400.css"), import("@fontsource/kantumruy-pro/600.css")]),
+    );
+  }
+  if (selections.includes("Fira Code")) {
+    loadOnce("fira-code", () => import("@fontsource/fira-code/400.css"));
+  }
+  if (selections.includes("Source Code Pro")) {
+    loadOnce("source-code-pro", () => import("@fontsource/source-code-pro/400.css"));
+  }
+}
+
 function applyTheme() {
+  loadSelectedFonts();
   const root = document.documentElement;
   const palette = GRAY_PALETTES[grayScale.value]?.[themeMode.value] ?? GRAY_PALETTES.zinc.dark;
   const accent = ACCENT_COLORS.find((a) => a.id === accentColor.value) ?? ACCENT_COLORS[0];

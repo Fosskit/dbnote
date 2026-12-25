@@ -69,7 +69,7 @@ class MariaDbDriver:
                 with self._connect("") as kill_conn, kill_conn.cursor() as kc:
                     kc.execute(f"KILL QUERY {int(tid)}")
 
-            register_query_canceller(query_id, _cancel)
+            register_query_canceller(query_id, _cancel, connection_id=self._config.id)
             try:
                 cursor.execute(sql)
                 if cursor.description:
@@ -456,6 +456,11 @@ class MariaDbDriver:
                 yield payload
         finally:
             stop_event.set()
+            while not queue.empty():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
 
     def create_batch_writer(
         self,

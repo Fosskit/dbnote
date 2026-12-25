@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   Archive,
   ArrowDown,
@@ -22,6 +22,7 @@ import {
   Zap,
 } from "lucide-vue-next";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
+import AppModal from "@/components/ui/AppModal.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import BackupDumpBuilder, { type BackupDumpConfig } from "@/features/tools/BackupDumpBuilder.vue";
 import SchedulePicker from "@/features/tools/SchedulePicker.vue";
@@ -205,11 +206,7 @@ const execModeOptions: SelectOption<ExecutionMode>[] = [
   { value: "realtime", label: "Real-time (Wait for Result)" },
 ];
 
-const scheduleOptions: SelectOption<"manual" | "interval" | "startup">[] = [
-  { value: "manual", label: "Manual Only" },
-  { value: "interval", label: "Every N Minutes" },
-  { value: "startup", label: "On App Startup" },
-];
+const hydrating = ref(false);
 
 const srcDbOptions = computed<SelectOption<string>[]>(() => srcDbs.value.map((d) => ({ value: d, label: d })));
 const tgtDbOptions = computed<SelectOption<string>[]>(() => tgtDbs.value.map((d) => ({ value: d, label: d })));
@@ -287,6 +284,7 @@ watch(
     if (!isOpen) return;
     errorMsg.value = null;
     runResult.value = null;
+    allowProdDestructive.value = false;
     if (!srcConnId.value) {
       srcConnId.value = props.initialConnectionId || sqlConnections.value[0]?.id || "";
     }
@@ -300,7 +298,7 @@ watch(
       dumpConfig.value.connectionId = props.initialConnectionId || sqlConnections.value[0]?.id || "";
     }
     if (props.draftJob) {
-      applyConfigToEditor(props.draftJob.kind, props.draftJob.config);
+      void applyConfigToEditor(props.draftJob.kind, props.draftJob.config);
       editingTaskId.value = null;
       taskName.value = props.draftJob.title;
       taskDesc.value = "";
@@ -312,12 +310,16 @@ watch(
 );
 
 watch(srcConnId, () => {
+  if (hydrating.value) return;
   void loadSrcDatabases();
 });
 watch([srcConnId, srcDb], () => {
+  if (hydrating.value) return;
   void loadSrcTables();
 });
 watch(tgtConnId, () => {
+  allowProdDestructive.value = false;
+  if (hydrating.value) return;
   void loadTgtDatabases();
 });
 
@@ -455,8 +457,11 @@ async function runActiveTool() {
         config: buildCurrentConfig(),
         executionMode: execMode.value,
       });
-      res = await api.runTask(created.id, { mode: execMode.value, allowDestructive: allowProdDestructive.value });
-      await api.deleteTask(created.id);
+      try {
+        res = await api.runTask(created.id, { mode: execMode.value, allowDestructive: allowProdDestructive.value });
+      } finally {
+        await api.deleteTask(created.id).catch(() => undefined);
+      }
     }
     runResult.value = res;
     if (execMode.value === "background") {
@@ -511,27 +516,54 @@ async function saveCurrentAsTask() {
   }
 }
 
-function applyConfigToEditor(kind: TaskKind, c: Record<string, unknown>) {
-  activeTool.value = kind;
-  if (c.sourceConnectionId) srcConnId.value = String(c.sourceConnectionId);
-  if (c.connectionId) srcConnId.value = String(c.connectionId);
-  if (c.targetConnectionId) tgtConnId.value = String(c.targetConnectionId);
-  if (c.sourceDatabase) srcDb.value = String(c.sourceDatabase);
-  if (c.targetDatabase) tgtDb.value = String(c.targetDatabase);
-  if (c.strategy) transferStrategy.value = String(c.strategy) as TransferStrategy;
-  if (c.batchSize) batchSize.value = Number(c.batchSize);
-  if (Array.isArray(c.tables)) selectedTables.value = c.tables.map(String);
-  if (c.outputPath && kind === "export") exportOutputPath.value = String(c.outputPath);
-  if (c.format && kind === "export") exportFormat.value = String(c.format) as "csv" | "json" | "xlsx" | "sql";
-  if (kind === "import") {
-    if (c.filePath) importFilePath.value = String(c.filePath);
-    if (c.targetTable) importTargetTable.value = String(c.targetTable);
-  }
-  if (kind === "backup") {
-    backupConfig.value = { ...backupConfig.value, ...(c as Partial<BackupDumpConfig>) };
-  }
-  if (kind === "dump") {
-    dumpConfig.value = { ...dumpConfig.value, ...(c as Partial<BackupDumpConfig>) };
+async function applyConfigToEditor(kind: TaskKind, c: Record<string, unknown>) {
+  hydrating.value = true;
+  try {
+    activeTool.value = kind;
+    const nextSrc = c.sourceConnectionId ? String(c.sourceConnectionId) : c.connectionId ? String(c.connectionId) : "";
+    if (nextSrc) {
+      srcConnId.value = nextSrc;
+      await loadSrcDatabases();
+    }
+    if (c.targetConnectionId) {
+      tgtConnId.value = String(c.targetConnectionId);
+      await loadTgtDatabases();
+    }
+    const nextSrcDb = c.sourceDatabase ? String(c.sourceDatabase) : c.database ? String(c.database) : "";
+    if (nextSrcDb) {
+      srcDb.value = nextSrcDb;
+    }
+    if (nextSrc || nextSrcDb) {
+      await loadSrcTables();
+    }
+    if (c.targetDatabase) tgtDb.value = String(c.targetDatabase);
+    if (c.strategy) transferStrategy.value = String(c.strategy) as TransferStrategy;
+    if (c.batchSize) batchSize.value = Number(c.batchSize);
+    if (typeof c.tablePrefix === "string") tablePrefix.value = c.tablePrefix;
+    if (typeof c.disableForeignKeys === "boolean") transferDisableFk.value = c.disableForeignKeys;
+    if (typeof c.disableUniqueChecks === "boolean") transferDisableUnique.value = c.disableUniqueChecks;
+    if (typeof c.insertIgnore === "boolean") transferInsertIgnore.value = c.insertIgnore;
+    if (Array.isArray(c.tables)) selectedTables.value = c.tables.map(String);
+    if (kind === "export") {
+      if (c.outputPath) exportOutputPath.value = String(c.outputPath);
+      if (c.format) exportFormat.value = String(c.format) as "csv" | "json" | "xlsx" | "sql";
+      if (typeof c.sql === "string") exportSql.value = c.sql;
+      if (typeof c.includeHeaders === "boolean") exportIncludeHeaders.value = c.includeHeaders;
+    }
+    if (kind === "import") {
+      if (c.filePath) importFilePath.value = String(c.filePath);
+      if (c.targetTable) importTargetTable.value = String(c.targetTable);
+      if (typeof c.autoIdPk === "boolean") importAutoIdPk.value = c.autoIdPk;
+    }
+    if (kind === "backup") {
+      backupConfig.value = { ...backupConfig.value, ...(c as Partial<BackupDumpConfig>) };
+    }
+    if (kind === "dump") {
+      dumpConfig.value = { ...dumpConfig.value, ...(c as Partial<BackupDumpConfig>) };
+    }
+  } finally {
+    await nextTick();
+    hydrating.value = false;
   }
 }
 
@@ -541,17 +573,17 @@ function loadTaskIntoEditor(task: SavedTask) {
   taskDesc.value = task.description;
   execMode.value = task.executionMode;
   taskAutoExecute.value = { ...defaultSchedule(), ...task.autoExecute };
-  applyConfigToEditor(task.kind, task.config || {});
+  void applyConfigToEditor(task.kind, task.config || {});
   saveTaskOpen.value = true;
   mainTab.value = "tools";
 }
 
-async function runSavedTask(task: SavedTask, mode: ExecutionMode) {
+async function runSavedTask(task: SavedTask, mode: ExecutionMode, allowDestructive = false) {
   errorMsg.value = null;
   runResult.value = null;
   running.value = true;
   try {
-    const res = await api.runTask(task.id, { mode, allowDestructive: true });
+    const res = await api.runTask(task.id, { mode, allowDestructive });
     runResult.value = res;
     if (mode === "background") {
       emit("job-started", res.jobId);
@@ -559,27 +591,55 @@ async function runSavedTask(task: SavedTask, mode: ExecutionMode) {
     }
     await refreshTasksAndLists();
   } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : String(err);
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!allowDestructive && msg.toLowerCase().includes("production")) {
+      if (window.confirm(`${msg}\n\nRun this Production task anyway?`)) {
+        running.value = false;
+        return runSavedTask(task, mode, true);
+      }
+    }
+    errorMsg.value = msg;
   } finally {
     running.value = false;
   }
 }
 
+function formatScheduleBadge(cfg: AutoExecuteConfig): string {
+  const pad = (n?: number) => String(n ?? 0).padStart(2, "0");
+  if (cfg.scheduleType === "startup") return "Startup";
+  if (cfg.scheduleType === "interval") return `Every ${cfg.intervalMinutes}m`;
+  if (cfg.scheduleType === "daily") return `Daily ${pad(cfg.hour)}:${pad(cfg.minute)}`;
+  if (cfg.scheduleType === "weekly") return `Weekly ${pad(cfg.hour)}:${pad(cfg.minute)}`;
+  if (cfg.scheduleType === "monthly") return `Monthly ${pad(cfg.hour)}:${pad(cfg.minute)}`;
+  if (cfg.scheduleType === "cron") return `Cron: ${cfg.cronExpression || "* * * * *"}`;
+  return cfg.scheduleType;
+}
+
 async function duplicateSavedTask(task: SavedTask) {
-  await api.createTask({
-    name: `${task.name} (Copy)`,
-    kind: task.kind,
-    description: task.description,
-    config: task.config,
-    executionMode: task.executionMode,
-    autoExecute: { ...task.autoExecute, enabled: false },
-  });
-  await refreshTasksAndLists();
+  errorMsg.value = null;
+  try {
+    await api.createTask({
+      name: `${task.name} (Copy)`,
+      kind: task.kind,
+      description: task.description,
+      config: task.config,
+      executionMode: task.executionMode,
+      autoExecute: { ...task.autoExecute, enabled: false },
+    });
+    await refreshTasksAndLists();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
+  }
 }
 
 async function removeSavedTask(id: string) {
-  await api.deleteTask(id);
-  await refreshTasksAndLists();
+  errorMsg.value = null;
+  try {
+    await api.deleteTask(id);
+    await refreshTasksAndLists();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
+  }
 }
 
 // Task List builders
@@ -643,21 +703,26 @@ async function saveTaskList() {
     autoExecute,
     steps: listSteps.value.map((s, i) => ({ ...s, order: i })),
   };
-  if (editingListId.value) {
-    await api.updateTaskList(editingListId.value, payload);
-  } else {
-    await api.createTaskList(payload);
+  errorMsg.value = null;
+  try {
+    if (editingListId.value) {
+      await api.updateTaskList(editingListId.value, payload);
+    } else {
+      await api.createTaskList(payload);
+    }
+    resetListBuilder();
+    await refreshTasksAndLists();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
   }
-  resetListBuilder();
-  await refreshTasksAndLists();
 }
 
-async function runList(tl: TaskList, mode: ExecutionMode) {
+async function runList(tl: TaskList, mode: ExecutionMode, allowDestructive = false) {
   errorMsg.value = null;
   runResult.value = null;
   running.value = true;
   try {
-    const res = await api.runTaskList(tl.id, { mode, allowDestructive: true });
+    const res = await api.runTaskList(tl.id, { mode, allowDestructive });
     runResult.value = res;
     if (mode === "background") {
       emit("job-started", res.jobId);
@@ -665,15 +730,27 @@ async function runList(tl: TaskList, mode: ExecutionMode) {
     }
     await refreshTasksAndLists();
   } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : String(err);
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!allowDestructive && msg.toLowerCase().includes("production")) {
+      if (window.confirm(`${msg}\n\nRun this Production task list anyway?`)) {
+        running.value = false;
+        return runList(tl, mode, true);
+      }
+    }
+    errorMsg.value = msg;
   } finally {
     running.value = false;
   }
 }
 
 async function removeTaskList(id: string) {
-  await api.deleteTaskList(id);
-  await refreshTasksAndLists();
+  errorMsg.value = null;
+  try {
+    await api.deleteTaskList(id);
+    await refreshTasksAndLists();
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
+  }
 }
 
 function taskTitle(taskId: string): string {
@@ -682,18 +759,14 @@ function taskTitle(taskId: string): string {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-    @mousedown.self="emit('close')"
-  >
+  <AppModal :open="open" aria-label="Tools and automation hub" @close="emit('close')">
     <div class="w-full max-w-6xl h-[86vh] rounded-xl border dbn-border dbn-panel shadow-2xl flex flex-col overflow-hidden text-xs">
       <!-- Top Header -->
-      <header class="px-4 py-2.5 border-b dbn-border dbn-elevated flex items-center justify-between flex-shrink-0">
-        <div class="flex items-center gap-3">
-          <Wrench class="w-4 h-4 text-sky-400" />
+      <header class="px-4 py-2.5 border-b dbn-border dbn-elevated flex flex-wrap items-center justify-between gap-2 flex-shrink-0">
+        <div class="flex flex-wrap items-center gap-3">
+          <Wrench class="w-4 h-4 dbn-text-info" />
           <span class="font-semibold text-sm">Tools &amp; Automation Hub</span>
-          <div class="flex items-center gap-1 ml-2">
+          <div class="flex flex-wrap items-center gap-1 ml-0 sm:ml-2">
             <button
               type="button"
               class="px-2.5 py-1 rounded text-xs flex items-center gap-1.5 border transition-colors"
@@ -720,7 +793,7 @@ function taskTitle(taskId: string): string {
             </button>
           </div>
         </div>
-        <button type="button" class="p-1 rounded dbn-muted hover:opacity-100" @click="emit('close')">
+        <button type="button" aria-label="Close tools hub" class="w-6 h-6 flex items-center justify-center rounded dbn-muted hover:opacity-100" @click="emit('close')">
           <X class="w-4 h-4" />
         </button>
       </header>
@@ -731,7 +804,7 @@ function taskTitle(taskId: string): string {
         class="px-4 py-1.5 border-b dbn-alert-error flex items-center justify-between gap-2 flex-shrink-0"
       >
         <span class="truncate">{{ errorMsg }}</span>
-        <button type="button" class="hover:opacity-80" @click="errorMsg = null"><X class="w-3.5 h-3.5" /></button>
+        <button type="button" aria-label="Dismiss error message" class="w-6 h-6 flex items-center justify-center hover:opacity-80" @click="errorMsg = null"><X class="w-3.5 h-3.5" /></button>
       </div>
       <div
         v-else-if="runResult"
@@ -741,13 +814,13 @@ function taskTitle(taskId: string): string {
           <CheckCircle2 class="w-3.5 h-3.5 flex-shrink-0" />
           {{ runResult.message }}
         </span>
-        <button type="button" class="hover:opacity-80" @click="runResult = null"><X class="w-3.5 h-3.5" /></button>
+        <button type="button" aria-label="Dismiss status message" class="w-6 h-6 flex items-center justify-center hover:opacity-80" @click="runResult = null"><X class="w-3.5 h-3.5" /></button>
       </div>
 
       <!-- TAB 1: TOOLS -->
-      <div v-if="mainTab === 'tools'" class="flex-1 flex min-h-0 overflow-hidden">
+      <div v-if="mainTab === 'tools'" class="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
         <!-- Tool Selector Rail -->
-        <aside class="w-44 border-r dbn-border dbn-elevated p-2 space-y-1 flex-shrink-0">
+        <aside class="w-full md:w-44 border-b md:border-b-0 md:border-r dbn-border dbn-elevated p-2 flex md:flex-col gap-1 overflow-x-auto md:overflow-x-visible flex-shrink-0">
           <button
             v-for="item in [
               { id: 'transfer', label: 'Data Transfer', icon: ArrowRightLeft },
@@ -758,7 +831,7 @@ function taskTitle(taskId: string): string {
             ]"
             :key="item.id"
             type="button"
-            class="w-full px-2.5 py-2 rounded-lg flex items-center gap-2 border text-left transition-colors"
+            class="w-auto md:w-full whitespace-nowrap px-2.5 py-2 rounded-lg flex items-center gap-2 border text-left transition-colors"
             :class="activeTool === item.id ? 'dbn-accent-active font-medium' : 'border-transparent dbn-muted hover:opacity-90'"
             @click="activeTool = item.id as TaskKind"
           >
@@ -942,7 +1015,7 @@ function taskTitle(taskId: string): string {
               <SchedulePicker v-model="taskAutoExecute" label="Auto-execute task on schedule" />
               <div class="flex justify-end gap-2">
                 <button type="button" class="px-2.5 py-1 rounded border dbn-border dbn-panel" @click="saveTaskOpen = false; editingTaskId = null">Cancel</button>
-                <button type="button" class="px-3 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium" @click="saveCurrentAsTask">
+                <button type="button" class="px-3 py-1 rounded dbn-btn-info font-medium" @click="saveCurrentAsTask">
                   {{ editingTaskId ? 'Update Task' : 'Save Task' }}
                 </button>
               </div>
@@ -968,7 +1041,7 @@ function taskTitle(taskId: string): string {
               <button
                 type="button"
                 :disabled="running"
-                class="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-medium inline-flex items-center gap-1.5"
+                class="px-4 py-1.5 rounded dbn-btn-success disabled:opacity-50 font-medium inline-flex items-center gap-1.5"
                 @click="runActiveTool"
               >
                 <Loader2 v-if="running" class="w-3.5 h-3.5 animate-spin" />
@@ -992,16 +1065,16 @@ function taskTitle(taskId: string): string {
         >
           <div class="min-w-0 space-y-1">
             <div class="flex items-center gap-2">
-              <span class="px-1.5 py-0.5 rounded border dbn-border text-[10px] uppercase font-mono">{{ task.kind }}</span>
+              <span class="px-1.5 py-0.5 rounded border dbn-border text-[11px] uppercase font-mono">{{ task.kind }}</span>
               <span class="font-semibold truncate">{{ task.name }}</span>
-              <span v-if="task.autoExecute.enabled" class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400 text-[10px] inline-flex items-center gap-1">
+              <span v-if="task.autoExecute.enabled" class="px-1.5 py-0.5 rounded bg-sky-500/20 dbn-text-info text-[11px] inline-flex items-center gap-1">
                 <Clock class="w-2.5 h-2.5" />
-                {{ task.autoExecute.scheduleType === 'startup' ? 'Startup' : `Every ${task.autoExecute.intervalMinutes}m` }}
+                {{ formatScheduleBadge(task.autoExecute) }}
               </span>
               <span
                 v-if="task.lastStatus"
-                class="px-1.5 py-0.5 rounded text-[10px]"
-                :class="task.lastStatus === 'completed' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'"
+                class="px-1.5 py-0.5 rounded text-[11px]"
+                :class="task.lastStatus === 'completed' ? 'bg-emerald-500/20 dbn-text-success' : 'bg-rose-500/20 dbn-text-danger'"
               >
                 {{ task.lastStatus }}
               </span>
@@ -1012,7 +1085,7 @@ function taskTitle(taskId: string): string {
           </div>
 
           <div class="flex items-center gap-1.5 flex-shrink-0">
-            <button type="button" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1" title="Run in Background" @click="runSavedTask(task, 'background')">
+            <button type="button" class="px-2 py-1 rounded dbn-btn-success inline-flex items-center gap-1" title="Run in Background" @click="runSavedTask(task, 'background')">
               <Play class="w-3 h-3" /> Background
             </button>
             <button type="button" class="px-2 py-1 rounded border dbn-border dbn-panel hover:opacity-90" title="Run Real-time" @click="runSavedTask(task, 'realtime')">
@@ -1021,10 +1094,10 @@ function taskTitle(taskId: string): string {
             <button type="button" class="px-2 py-1 rounded border dbn-border dbn-panel hover:opacity-90" @click="loadTaskIntoEditor(task)">
               Edit
             </button>
-            <button type="button" class="p-1.5 rounded border dbn-border dbn-panel hover:opacity-90" title="Duplicate" @click="duplicateSavedTask(task)">
+            <button type="button" aria-label="Duplicate task" class="w-6 h-6 flex items-center justify-center rounded border dbn-border dbn-panel hover:opacity-90" title="Duplicate" @click="duplicateSavedTask(task)">
               <Copy class="w-3 h-3" />
             </button>
-            <button type="button" class="p-1.5 rounded border dbn-border dbn-panel text-rose-400 hover:opacity-90" title="Delete" @click="removeSavedTask(task.id)">
+            <button type="button" aria-label="Delete task" class="w-6 h-6 flex items-center justify-center rounded border dbn-border dbn-panel dbn-text-danger hover:opacity-90" title="Delete" @click="removeSavedTask(task.id)">
               <Trash2 class="w-3 h-3" />
             </button>
           </div>
@@ -1032,9 +1105,9 @@ function taskTitle(taskId: string): string {
       </div>
 
       <!-- TAB 3: TASK LISTS -->
-      <div v-else class="flex-1 flex min-h-0 overflow-hidden">
+      <div v-else class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
         <!-- Existing Task Lists -->
-        <div class="flex-1 overflow-y-auto p-4 space-y-2 border-r dbn-border">
+        <div class="flex-1 overflow-y-auto p-4 space-y-2 lg:border-r dbn-border">
           <div class="flex items-center justify-between mb-2">
             <span class="font-semibold">Configured Task Lists</span>
             <button type="button" class="px-2 py-1 rounded border dbn-border dbn-panel inline-flex items-center gap-1" @click="resetListBuilder">
@@ -1052,13 +1125,13 @@ function taskTitle(taskId: string): string {
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
                 <span class="font-semibold truncate">{{ tl.name }}</span>
-                <span class="text-[10px] dbn-muted">({{ tl.steps.length }} steps)</span>
-                <span v-if="tl.autoExecute.enabled" class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400 text-[10px]">
+                <span class="text-[11px] dbn-muted">({{ tl.steps.length }} steps)</span>
+                <span v-if="tl.autoExecute.enabled" class="px-1.5 py-0.5 rounded bg-sky-500/20 dbn-text-info text-[11px]">
                   Auto
                 </span>
               </div>
               <div class="flex items-center gap-1">
-                <button type="button" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1" @click="runList(tl, 'background')">
+                <button type="button" class="px-2 py-1 rounded dbn-btn-success inline-flex items-center gap-1" @click="runList(tl, 'background')">
                   <Play class="w-3 h-3" /> Run
                 </button>
                 <button type="button" class="px-2 py-1 rounded border dbn-border dbn-panel" @click="runList(tl, 'realtime')">
@@ -1067,7 +1140,7 @@ function taskTitle(taskId: string): string {
                 <button type="button" class="px-2 py-1 rounded border dbn-border dbn-panel" @click="editTaskList(tl)">
                   Edit
                 </button>
-                <button type="button" class="p-1.5 rounded border dbn-border dbn-panel text-rose-400" @click="removeTaskList(tl.id)">
+                <button type="button" aria-label="Delete task list" class="w-6 h-6 flex items-center justify-center rounded border dbn-border dbn-panel dbn-text-danger" @click="removeTaskList(tl.id)">
                   <Trash2 class="w-3 h-3" />
                 </button>
               </div>
@@ -1077,10 +1150,10 @@ function taskTitle(taskId: string): string {
         </div>
 
         <!-- Task List Builder -->
-        <div class="w-[420px] p-4 overflow-y-auto space-y-3 flex-shrink-0">
+        <div class="w-full lg:w-[420px] border-t lg:border-t-0 dbn-border p-4 overflow-y-auto space-y-3 flex-shrink-0">
           <div class="font-semibold">{{ editingListId ? 'Edit Task List' : 'Create Task List' }}</div>
-          <input v-model="listName" type="text" placeholder="Task list name..." class="w-full px-2.5 py-1.5 rounded border dbn-border dbn-input" />
-          <input v-model="listDesc" type="text" placeholder="Description..." class="w-full px-2.5 py-1.5 rounded border dbn-border dbn-input" />
+          <input v-model="listName" type="text" aria-label="Task list name" placeholder="Task list name..." class="w-full px-2.5 py-1.5 rounded border dbn-border dbn-input" />
+          <input v-model="listDesc" type="text" aria-label="Task list description" placeholder="Description..." class="w-full px-2.5 py-1.5 rounded border dbn-border dbn-input" />
           <div class="flex items-center justify-between gap-2">
             <AppCheckbox v-model="listStopOnError" label="Stop on first error" />
             <div class="w-44"><AppSelect v-model="listExecMode" :options="execModeOptions" /></div>
@@ -1103,22 +1176,22 @@ function taskTitle(taskId: string): string {
               class="p-2 rounded border dbn-border dbn-elevated flex items-center justify-between gap-2"
             >
               <div class="flex items-center gap-2 min-w-0">
-                <span class="font-mono text-[10px] dbn-muted">#{{ idx + 1 }}</span>
+                <span class="font-mono text-[11px] dbn-muted">#{{ idx + 1 }}</span>
                 <AppCheckbox v-model="step.enabled" :label="taskTitle(step.taskId)" />
               </div>
               <div class="flex items-center gap-1 flex-shrink-0">
-                <button type="button" class="p-1 rounded dbn-muted hover:opacity-100" @click="moveStep(idx, -1)"><ArrowUp class="w-3 h-3" /></button>
-                <button type="button" class="p-1 rounded dbn-muted hover:opacity-100" @click="moveStep(idx, 1)"><ArrowDown class="w-3 h-3" /></button>
-                <button type="button" class="p-1 rounded text-rose-400 hover:opacity-100" @click="removeStep(idx)"><Trash2 class="w-3 h-3" /></button>
+                <button type="button" aria-label="Move step up" class="w-6 h-6 flex items-center justify-center rounded dbn-muted hover:opacity-100" @click="moveStep(idx, -1)"><ArrowUp class="w-3 h-3" /></button>
+                <button type="button" aria-label="Move step down" class="w-6 h-6 flex items-center justify-center rounded dbn-muted hover:opacity-100" @click="moveStep(idx, 1)"><ArrowDown class="w-3 h-3" /></button>
+                <button type="button" aria-label="Remove step" class="w-6 h-6 flex items-center justify-center rounded dbn-text-danger hover:opacity-100" @click="removeStep(idx)"><Trash2 class="w-3 h-3" /></button>
               </div>
             </div>
           </div>
 
-          <button type="button" class="w-full py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium" @click="saveTaskList">
+          <button type="button" class="w-full py-1.5 rounded dbn-btn-info font-medium" @click="saveTaskList">
             {{ editingListId ? 'Update Task List' : 'Save Task List' }}
           </button>
         </div>
       </div>
     </div>
-  </div>
+  </AppModal>
 </template>
