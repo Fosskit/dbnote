@@ -42,29 +42,29 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
     data-nav-item
     tabindex="-1"
     :data-nav-active="active ? 'true' : undefined"
-    class="group flex items-center justify-between px-1.5 py-0.5 rounded border border-transparent cursor-pointer transition-colors"
+    class="group flex items-center justify-between h-6 px-1.5 rounded border border-transparent cursor-pointer transition-colors"
     :class="active ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
     @click="emit('open-table')"
     @contextmenu.prevent="emit('context-menu-table', $event)"
   >
-    <span class="flex items-center gap-1 truncate">
+    <span class="flex items-center gap-1.5 min-w-0 truncate">
       <button
         type="button"
         aria-label="Expand table structure"
-        class="w-6 h-6 -ml-1 flex items-center justify-center rounded dbn-hover dbn-muted"
+        class="w-4 h-6 -ml-0.5 flex-shrink-0 flex items-center justify-center rounded dbn-hover dbn-muted"
         title="Expand table structure"
         @click.stop="emit('toggle-expand')"
       >
         <ChevronDown v-if="expanded" class="w-3 h-3" />
         <ChevronRight v-else class="w-3 h-3" />
       </button>
-      <AppIcon name="table" size-class="w-3 h-3 text-emerald-400 flex-shrink-0" />
+      <AppIcon name="table" size-class="w-3 h-3 dbn-text-success flex-shrink-0" />
       <span class="truncate">{{ tableName }}</span>
     </span>
     <button
       type="button"
       title="Open Table Data"
-      class="opacity-0 group-hover:opacity-100 dbn-muted hover:opacity-100 p-0.5 rounded"
+      class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:opacity-100 w-6 h-6 flex-shrink-0 flex items-center justify-center rounded"
       @click.stop="emit('open-table')"
     >
       <ExternalLink class="w-3 h-3" />
@@ -72,9 +72,9 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
   </div>
 
   <!-- Expanded Tree: Columns, Indexes, Foreign Keys, Triggers -->
-  <div v-if="expanded" class="pl-5 space-y-0.5">
+  <div v-if="expanded" class="pl-4 space-y-px">
     <div v-if="loading && !details" class="text-[11px] dbn-muted px-1.5 py-0.5">Loading...</div>
-    <div v-else-if="error && !details" class="text-[11px] text-rose-400 px-1.5 py-0.5 break-words">{{ error }}</div>
+    <div v-else-if="error && !details" class="text-[11px] dbn-text-danger px-1.5 py-0.5 break-words">{{ error }}</div>
     <div v-else-if="details" class="space-y-0.5">
       <!-- Columns -->
       <div>
@@ -86,13 +86,13 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
           <span class="flex items-center gap-1">
             <ChevronDown v-if="openSections.columns" class="w-2.5 h-2.5 dbn-muted" />
             <ChevronRight v-else class="w-2.5 h-2.5 dbn-muted" />
-            <AppIcon name="columns" size-class="w-3 h-3 text-sky-400" />
+            <AppIcon name="columns" size-class="w-3 h-3 dbn-text-info" />
             <span>Columns</span>
-            <span class="text-[10px] dbn-muted">({{ details.columns.length }})</span>
+            <span class="text-[11px] dbn-muted">({{ details.columns.length }})</span>
           </span>
           <button
             type="button"
-            class="text-[10px] dbn-muted hover:opacity-100 px-1"
+            class="text-[11px] dbn-muted hover:opacity-100 px-1"
             title="Manage Columns"
             @click.stop="emit('open-details', 'columns')"
           >
@@ -107,11 +107,11 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
             @contextmenu.prevent="emit('context-menu-column', { ev: $event, column: col.name })"
           >
             <span class="flex items-center gap-1 truncate">
-              <AppIcon v-if="col.primaryKey" name="key" size-class="w-2.5 h-2.5 text-amber-400 flex-shrink-0" />
+              <AppIcon v-if="col.primaryKey" name="key" size-class="w-2.5 h-2.5 dbn-text-warning flex-shrink-0" />
               <AppIcon v-else name="columns" size-class="w-2.5 h-2.5 opacity-60 flex-shrink-0" />
               <span class="truncate">{{ col.name }}</span>
             </span>
-            <span class="font-mono text-[10px] opacity-75 ml-2">{{ col.dataType }}</span>
+            <span class="font-mono text-[11px] opacity-75 ml-2">{{ col.dataType }}</span>
           </div>
         </div>
       </div>
@@ -126,13 +126,13 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
           <span class="flex items-center gap-1">
             <ChevronDown v-if="openSections.indexes" class="w-2.5 h-2.5 dbn-muted" />
             <ChevronRight v-else class="w-2.5 h-2.5 dbn-muted" />
-            <AppIcon name="key" size-class="w-3 h-3 text-amber-400" />
+            <AppIcon name="key" size-class="w-3 h-3 dbn-text-warning" />
             <span>Indexes</span>
-            <span class="text-[10px] dbn-muted">({{ details.indexes.length }})</span>
+            <span class="text-[11px] dbn-muted">({{ details.indexes.length }})</span>
           </span>
           <button
             type="button"
-            class="text-[10px] dbn-muted hover:opacity-100 px-1"
+            class="text-[11px] dbn-muted hover:opacity-100 px-1"
             title="Manage Indexes"
             @click.stop="emit('open-details', 'indexes')"
           >
@@ -147,9 +147,9 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
             @click="emit('open-details', 'indexes')"
           >
             <span class="truncate">{{ idx.name }}</span>
-            <span class="font-mono text-[10px] opacity-75 ml-2 truncate">{{ idx.columns.join(", ") }}</span>
+            <span class="font-mono text-[11px] opacity-75 ml-2 truncate">{{ idx.columns.join(", ") }}</span>
           </div>
-          <div v-if="details.indexes.length === 0" class="px-1.5 py-0.5 text-[10px] dbn-muted italic">None</div>
+          <div v-if="details.indexes.length === 0" class="px-1.5 py-0.5 text-[11px] dbn-muted italic">None</div>
         </div>
       </div>
 
@@ -163,13 +163,13 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
           <span class="flex items-center gap-1">
             <ChevronDown v-if="openSections.fks" class="w-2.5 h-2.5 dbn-muted" />
             <ChevronRight v-else class="w-2.5 h-2.5 dbn-muted" />
-            <AppIcon name="link" size-class="w-3 h-3 text-violet-400" />
+            <AppIcon name="link" size-class="w-3 h-3 dbn-text-violet" />
             <span>Foreign Keys</span>
-            <span class="text-[10px] dbn-muted">({{ details.foreignKeys.length }})</span>
+            <span class="text-[11px] dbn-muted">({{ details.foreignKeys.length }})</span>
           </span>
           <button
             type="button"
-            class="text-[10px] dbn-muted hover:opacity-100 px-1"
+            class="text-[11px] dbn-muted hover:opacity-100 px-1"
             title="Manage Foreign Keys"
             @click.stop="emit('open-details', 'fks')"
           >
@@ -185,7 +185,7 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
           >
             <span class="truncate">{{ fk.column }} → {{ fk.referencedTable }}</span>
           </div>
-          <div v-if="details.foreignKeys.length === 0" class="px-1.5 py-0.5 text-[10px] dbn-muted italic">None</div>
+          <div v-if="details.foreignKeys.length === 0" class="px-1.5 py-0.5 text-[11px] dbn-muted italic">None</div>
         </div>
       </div>
 
@@ -199,13 +199,13 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
           <span class="flex items-center gap-1">
             <ChevronDown v-if="openSections.triggers" class="w-2.5 h-2.5 dbn-muted" />
             <ChevronRight v-else class="w-2.5 h-2.5 dbn-muted" />
-            <AppIcon name="play" size-class="w-3 h-3 text-rose-400" />
+            <AppIcon name="play" size-class="w-3 h-3 dbn-text-danger" />
             <span>Triggers</span>
-            <span class="text-[10px] dbn-muted">({{ details.triggers.length }})</span>
+            <span class="text-[11px] dbn-muted">({{ details.triggers.length }})</span>
           </span>
           <button
             type="button"
-            class="text-[10px] dbn-muted hover:opacity-100 px-1"
+            class="text-[11px] dbn-muted hover:opacity-100 px-1"
             title="View Triggers"
             @click.stop="emit('open-details', 'triggers')"
           >
@@ -220,9 +220,9 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
             @click="emit('open-details', 'triggers')"
           >
             <span class="truncate">{{ trg.name }}</span>
-            <span class="font-mono text-[10px] opacity-75 ml-2">{{ trg.timing }} {{ trg.event }}</span>
+            <span class="font-mono text-[11px] opacity-75 ml-2">{{ trg.timing }} {{ trg.event }}</span>
           </div>
-          <div v-if="details.triggers.length === 0" class="px-1.5 py-0.5 text-[10px] dbn-muted italic">None</div>
+          <div v-if="details.triggers.length === 0" class="px-1.5 py-0.5 text-[11px] dbn-muted italic">None</div>
         </div>
       </div>
     </div>

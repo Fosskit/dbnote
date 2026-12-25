@@ -406,8 +406,8 @@ async function toggleTable(connId: string, db: string, tableName: string) {
 }
 
 function envBadgeClass(env: ConnectionConfig["environment"]): string {
-  if (env === "prod") return "bg-rose-500/15 text-rose-400 border-rose-500/40";
-  if (env === "staging") return "bg-amber-500/15 text-amber-400 border-amber-500/40";
+  if (env === "prod") return "bg-rose-500/15 dbn-text-danger border-rose-500/40";
+  if (env === "staging") return "bg-amber-500/15 dbn-text-warning border-amber-500/40";
   return "dbn-elevated dbn-muted dbn-border";
 }
 function toggleNewGroup() {
@@ -420,7 +420,7 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
 <template>
   <aside
     tabindex="0"
-    class="w-full h-full flex flex-col dbn-panel text-xs overflow-hidden focus:outline-none"
+    class="w-full h-full flex flex-col dbn-panel text-xs overflow-hidden focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
     @keydown="handleExplorerKeydown"
   >
     <!-- Search & Inline Group Form (Header title/actions live in DockPanelHost) -->
@@ -454,18 +454,18 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
         <div
           data-nav-item
           tabindex="-1"
-          class="group flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
+          class="group flex items-center justify-between h-7 px-1.5 rounded hover:opacity-85 cursor-pointer"
           @click="expandedGroups[group.id] = !(expandedGroups[group.id] ?? true)"
         >
           <span class="flex items-center gap-1.5 font-medium truncate">
             <ChevronDown v-if="expandedGroups[group.id] ?? true" class="w-3.5 h-3.5 dbn-muted" />
             <ChevronRight v-else class="w-3.5 h-3.5 dbn-muted" />
-            <AppIcon name="folder" size-class="w-3.5 h-3.5 text-amber-400" />
+            <AppIcon name="folder" size-class="w-3.5 h-3.5 dbn-text-warning" />
             <span class="truncate">{{ group.name }}</span>
           </span>
           <button
             type="button"
-            class="opacity-0 group-hover:opacity-100 dbn-muted hover:text-rose-400 p-0.5"
+            class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:text-[var(--dbn-danger)] w-6 h-6 flex items-center justify-center rounded"
             title="Delete group"
             @click.stop="deleteGroup(group.id)"
           >
@@ -478,7 +478,7 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
             <div
               data-nav-item
               tabindex="-1"
-              class="group flex items-center justify-between px-1.5 py-1 rounded border border-transparent cursor-pointer"
+              class="group flex items-center justify-between h-7 px-1.5 rounded border border-transparent cursor-pointer"
               :class="activeConnectionId === conn.id ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
               @click="toggleConnection(conn)"
               @contextmenu.prevent="openConnMenu($event, conn)"
@@ -486,13 +486,13 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
               <span class="flex items-center gap-1.5 min-w-0">
                 <ChevronDown v-if="expandedConns[conn.id]" class="w-3 h-3 flex-shrink-0 dbn-muted" />
                 <ChevronRight v-else class="w-3 h-3 flex-shrink-0 dbn-muted" />
-                <AppIcon name="server" size-class="w-3.5 h-3.5 flex-shrink-0 text-sky-400" />
+                <AppIcon name="server" size-class="w-3.5 h-3.5 flex-shrink-0 dbn-text-info" />
                 <span class="truncate">{{ conn.name }}</span>
                 <span class="px-1 rounded border text-[11px]" :class="envBadgeClass(conn.environment)">
                   {{ conn.environment }}
                 </span>
               </span>
-              <span class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 flex items-center gap-0.5">
+              <span class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex items-center gap-0.5">
                 <button
                   type="button"
                   aria-label="Filter visible databases"
@@ -508,7 +508,7 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
                 <button type="button" aria-label="Edit connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:opacity-100" title="Edit" @click.stop="emit('edit-connection', conn)">
                   <AppIcon name="edit" size-class="w-3 h-3" />
                 </button>
-                <button type="button" aria-label="Delete connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:text-rose-400" title="Delete" @click.stop="deleteConnection(conn.id)">
+                <button type="button" aria-label="Delete connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:text-[var(--dbn-danger)]" title="Delete" @click.stop="deleteConnection(conn.id)">
                   <AppIcon name="trash" size-class="w-3 h-3" />
                 </button>
               </span>
@@ -535,30 +535,30 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
             </div>
 
             <!-- Databases under connection -->
-            <div v-if="expandedConns[conn.id]" class="pl-4 space-y-0.5 mt-0.5">
+            <div v-if="expandedConns[conn.id]" class="pl-3.5 space-y-px mt-0.5">
               <div v-if="loadingConn[conn.id]" class="text-[11px] dbn-muted px-2 py-0.5">Loading...</div>
-              <div v-else-if="connError[conn.id]" class="text-[11px] text-rose-400 px-2 py-0.5 break-words">
+              <div v-else-if="connError[conn.id]" class="text-[11px] dbn-text-danger px-2 py-0.5 break-words">
                 {{ connError[conn.id] }}
               </div>
               <div v-for="db in visibleDatabasesFor(conn)" :key="db">
                 <div
                   data-nav-item
                   tabindex="-1"
-                  class="group flex items-center justify-between px-1.5 py-0.5 rounded hover:opacity-85 cursor-pointer"
+                  class="group flex items-center justify-between h-6 px-1.5 rounded hover:opacity-85 cursor-pointer"
                   @click="selectedExplorerNode = { kind: 'db', connectionId: conn.id, database: db }; toggleDatabase(conn.id, db)"
                   @contextmenu.prevent="selectedExplorerNode = { kind: 'db', connectionId: conn.id, database: db }; openDbMenu($event, conn, db)"
                 >
                   <span class="flex items-center gap-1.5 truncate">
                     <ChevronDown v-if="expandedDbs[`${conn.id}:${db}`]" class="w-3 h-3 dbn-muted" />
                     <ChevronRight v-else class="w-3 h-3 dbn-muted" />
-                    <AppIcon name="database" size-class="w-3 h-3 text-violet-400 flex-shrink-0" />
+                    <AppIcon name="database" size-class="w-3 h-3 dbn-text-violet flex-shrink-0" />
                     <span class="truncate">{{ db }}</span>
                   </span>
                   <button
                     v-if="conn.driver !== 'redis'"
                     type="button"
                     title="Import Excel into this database"
-                    class="opacity-0 group-hover:opacity-100 dbn-muted hover:text-emerald-400 p-0.5"
+                    class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:text-[var(--dbn-success)] w-6 h-6 flex items-center justify-center rounded"
                     @click.stop="emit('import-excel', { connectionId: conn.id, database: db })"
                   >
                     <FileSpreadsheet class="w-3 h-3" />
@@ -566,7 +566,7 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
                 </div>
 
                 <!-- Tables under database -->
-                <div v-if="expandedDbs[`${conn.id}:${db}`]" class="pl-4 space-y-0.5">
+                <div v-if="expandedDbs[`${conn.id}:${db}`]" class="pl-3.5 space-y-px">
                   <div v-if="loadingDb[`${conn.id}:${db}`]" class="text-[11px] dbn-muted px-2 py-0.5">Loading...</div>
                   <ExplorerTableNode
                     v-for="tbl in tablesByDb[`${conn.id}:${db}`] ?? []"
@@ -604,13 +604,13 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
           <span class="flex items-center gap-1.5 min-w-0">
             <ChevronDown v-if="expandedConns[conn.id]" class="w-3 h-3 flex-shrink-0 dbn-muted" />
             <ChevronRight v-else class="w-3 h-3 flex-shrink-0 dbn-muted" />
-            <AppIcon name="server" size-class="w-3.5 h-3.5 flex-shrink-0 text-sky-400" />
+            <AppIcon name="server" size-class="w-3.5 h-3.5 flex-shrink-0 dbn-text-info" />
             <span class="truncate">{{ conn.name }}</span>
             <span class="px-1 rounded border text-[11px]" :class="envBadgeClass(conn.environment)">
               {{ conn.environment }}
             </span>
           </span>
-          <span class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 flex items-center gap-0.5">
+          <span class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 flex items-center gaw-6 h-6 flex items-center justify-center rounded">
             <button
               type="button"
               aria-label="Filter visible databases"
@@ -626,7 +626,7 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
             <button type="button" aria-label="Edit connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:opacity-100" title="Edit" @click.stop="emit('edit-connection', conn)">
               <AppIcon name="edit" size-class="w-3 h-3" />
             </button>
-            <button type="button" aria-label="Delete connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:text-rose-400" title="Delete" @click.stop="deleteConnection(conn.id)">
+            <button type="button" aria-label="Delete connection" class="w-6 h-6 flex items-center justify-center rounded dbn-hover dbn-muted hover:text-[var(--dbn-danger)]" title="Delete" @click.stop="deleteConnection(conn.id)">
               <AppIcon name="trash" size-class="w-3 h-3" />
             </button>
           </span>
@@ -651,25 +651,25 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
           </div>
         </div>
 
-        <div v-if="expandedConns[conn.id]" class="pl-4 space-y-0.5 mt-0.5">
+        <div v-if="expandedConns[conn.id]" class="pl-3.5 space-y-px mt-0.5">
           <div v-if="loadingConn[conn.id]" class="text-[11px] dbn-muted px-2 py-0.5">Loading...</div>
-          <div v-else-if="connError[conn.id]" class="text-[11px] text-rose-400 px-2 py-0.5 break-words">
+          <div v-else-if="connError[conn.id]" class="text-[11px] dbn-text-danger px-2 py-0.5 break-words">
             {{ connError[conn.id] }}
           </div>
           <div v-for="db in visibleDatabasesFor(conn)" :key="db">
             <div
               data-nav-item
               tabindex="-1"
-              class="flex items-center gap-1.5 px-1.5 py-0.5 rounded hover:opacity-85 cursor-pointer"
+              class="flex items-center gap-1.5 h-6 px-1.5 rounded hover:opacity-85 cursor-pointer"
               @click="toggleDatabase(conn.id, db)"
             >
               <ChevronDown v-if="expandedDbs[`${conn.id}:${db}`]" class="w-3 h-3 dbn-muted" />
               <ChevronRight v-else class="w-3 h-3 dbn-muted" />
-              <AppIcon name="database" size-class="w-3 h-3 text-violet-400 flex-shrink-0" />
+              <AppIcon name="database" size-class="w-3 h-3 dbn-text-violet flex-shrink-0" />
               <span class="truncate">{{ db }}</span>
             </div>
 
-            <div v-if="expandedDbs[`${conn.id}:${db}`]" class="pl-4 space-y-0.5">
+            <div v-if="expandedDbs[`${conn.id}:${db}`]" class="pl-3.5 space-y-px">
               <div v-if="loadingDb[`${conn.id}:${db}`]" class="text-[11px] dbn-muted px-2 py-0.5">Loading...</div>
               <ExplorerTableNode
                 v-for="tbl in tablesByDb[`${conn.id}:${db}`] ?? []"
