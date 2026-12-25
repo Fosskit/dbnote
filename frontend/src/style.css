@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme-mode="dark"], [data-theme-mode="dark"] *));
 
 :root {
   --dbn-canvas: #09090b;
@@ -12,6 +13,17 @@
   --dbn-accent: #4f46e5;
   --dbn-accent-hover: #6366f1;
   --dbn-accent-soft: rgb(79 70 229 / 0.18);
+  --dbn-hover: rgb(255 255 255 / 0.08);
+  --dbn-hover-subtle: rgb(255 255 255 / 0.05);
+  --dbn-divider: rgb(255 255 255 / 0.12);
+  --dbn-chart-1: #38bdf8;
+  --dbn-chart-2: #34d399;
+  --dbn-chart-3: #a78bfa;
+  --dbn-chart-4: #fbbf24;
+  --dbn-chart-5: #f472b6;
+  --dbn-chart-6: #fb7185;
+  --dbn-chart-7: #22d3ee;
+  --dbn-chart-8: #818cf8;
   --dbn-scroll: rgb(63 63 70 / 0.85);
   --dbn-radius-panel: 10px;
   --dbn-radius-control: 6px;
@@ -21,9 +33,24 @@
   --dbn-font-mono: "JetBrains Mono", "Khmer OS Content", ui-monospace, Consolas, monospace;
 }
 
+[data-theme-mode="light"] {
+  --dbn-hover: rgb(0 0 0 / 0.06);
+  --dbn-hover-subtle: rgb(0 0 0 / 0.04);
+  --dbn-divider: rgb(0 0 0 / 0.12);
+  --dbn-chart-1: #0284c7;
+  --dbn-chart-2: #059669;
+  --dbn-chart-3: #7c3aed;
+  --dbn-chart-4: #d97706;
+  --dbn-chart-5: #db2777;
+  --dbn-chart-6: #e11d48;
+  --dbn-chart-7: #0891b2;
+  --dbn-chart-8: #4f46e5;
+}
+
 body,
 .dbn-canvas {
   font-family: var(--dbn-font-sans);
+  background-color: var(--dbn-canvas);
   color: var(--dbn-text);
 }
 
@@ -62,6 +89,36 @@ samp {
 
 .dbn-option-hover:hover:not(:disabled) {
   background-color: var(--dbn-accent-soft);
+}
+
+.dbn-hover:hover:not(:disabled) {
+  background-color: var(--dbn-hover);
+}
+
+.dbn-hover-subtle:hover:not(:disabled) {
+  background-color: var(--dbn-hover-subtle);
+}
+
+.dbn-divider {
+  background-color: var(--dbn-divider);
+}
+
+.dbn-row-inserted {
+  background-color: rgb(6 78 59 / 0.2);
+  border-color: rgb(6 95 70 / 0.5);
+}
+[data-theme-mode="light"] .dbn-row-inserted {
+  background-color: #ecfdf5;
+  border-color: #6ee7b7;
+}
+
+.dbn-option-highlighted {
+  background-color: var(--dbn-accent-soft);
+}
+
+[data-nav-item]:focus-visible {
+  outline: 1px solid var(--dbn-accent);
+  outline-offset: -1px;
 }
 
 /* Theme-aware semantic alerts, badges, and status text */
@@ -202,4 +259,20 @@ button:disabled,
 
 .dbn-no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+:where(button, a, input, select, textarea, [tabindex], [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"]):focus-visible {
+  outline: 2px solid var(--dbn-accent);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .transition-colors,
+  .transition-all,
+  .transition-transform {
+    transition-duration: 0s !important;
+  }
 }

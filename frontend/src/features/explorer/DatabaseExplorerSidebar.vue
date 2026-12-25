@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
 import { ChevronDown, ChevronRight, FileSpreadsheet } from "lucide-vue-next";
 import { api, type ConnectionConfig, type ConnectionGroup, type TableColumnInfo, type TableDetails } from "@/lib/api";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
@@ -7,6 +7,7 @@ import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContext
 import AppIcon from "@/components/ui/AppIcon.vue";
 import ExplorerTableNode from "@/features/explorer/ExplorerTableNode.vue";
 import { useSchemaCache } from "@/features/editor/useSchemaCache";
+import { handleListKeydown } from "@/composables/useListKeyNav";
 
 const props = defineProps<{
   groups: ConnectionGroup[];
@@ -54,7 +55,19 @@ const selectedExplorerNode = ref<
   | null
 >(null);
 
+const treeContainerRef = ref<HTMLElement | null>(null);
+
+watch(
+  () => props.activeTable,
+  () => {
+    void nextTick(() => {
+      treeContainerRef.value?.querySelector<HTMLElement>('[data-nav-active="true"]')?.scrollIntoView({ block: "nearest" });
+    });
+  },
+);
+
 function handleExplorerKeydown(ev: KeyboardEvent) {
+  handleListKeydown(ev, treeContainerRef.value);
   if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
   const k = ev.key.toLowerCase();
   if (k === "c" && selectedExplorerNode.value?.kind === "table") {
@@ -435,10 +448,12 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
     </div>
 
     <!-- Tree -->
-    <div class="flex-1 overflow-y-auto p-1.5 space-y-1">
+    <div ref="treeContainerRef" class="flex-1 overflow-y-auto p-1.5 space-y-1">
       <!-- Named Groups -->
       <div v-for="group in groups" :key="group.id" class="space-y-0.5">
         <div
+          data-nav-item
+          tabindex="-1"
           class="group flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
           @click="expandedGroups[group.id] = !(expandedGroups[group.id] ?? true)"
         >
@@ -461,6 +476,8 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
         <div v-if="expandedGroups[group.id] ?? true" class="pl-3 space-y-0.5">
           <div v-for="conn in connectionsInGroup(group.id)" :key="conn.id">
             <div
+              data-nav-item
+              tabindex="-1"
               class="group flex items-center justify-between px-1.5 py-1 rounded border border-transparent cursor-pointer"
               :class="activeConnectionId === conn.id ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
               @click="toggleConnection(conn)"
@@ -524,6 +541,8 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
               </div>
               <div v-for="db in visibleDatabasesFor(conn)" :key="db">
                 <div
+                  data-nav-item
+                  tabindex="-1"
                   class="group flex items-center justify-between px-1.5 py-0.5 rounded hover:opacity-85 cursor-pointer"
                   @click="selectedExplorerNode = { kind: 'db', connectionId: conn.id, database: db }; toggleDatabase(conn.id, db)"
                   @contextmenu.prevent="selectedExplorerNode = { kind: 'db', connectionId: conn.id, database: db }; openDbMenu($event, conn, db)"
@@ -575,6 +594,8 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
       <!-- Ungrouped Connections -->
       <div v-for="conn in ungroupedConnections" :key="conn.id">
         <div
+          data-nav-item
+          tabindex="-1"
           class="group flex items-center justify-between px-1.5 py-1 rounded border border-transparent cursor-pointer"
           :class="activeConnectionId === conn.id ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
           @click="toggleConnection(conn)"
@@ -635,6 +656,8 @@ defineExpose({ toggleNewGroup, hydrateExpanded });
           </div>
           <div v-for="db in visibleDatabasesFor(conn)" :key="db">
             <div
+              data-nav-item
+              tabindex="-1"
               class="flex items-center gap-1.5 px-1.5 py-0.5 rounded hover:opacity-85 cursor-pointer"
               @click="toggleDatabase(conn.id, db)"
             >

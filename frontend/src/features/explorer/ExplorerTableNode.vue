@@ -39,6 +39,9 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
   <div>
   <!-- Table Row: clicking row opens Table Data; clicking chevron expands tree -->
   <div
+    data-nav-item
+    tabindex="-1"
+    :data-nav-active="active ? 'true' : undefined"
     class="group flex items-center justify-between px-1.5 py-0.5 rounded border border-transparent cursor-pointer transition-colors"
     :class="active ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
     @click="emit('open-table')"
@@ -47,7 +50,8 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
     <span class="flex items-center gap-1 truncate">
       <button
         type="button"
-        class="p-0.5 -ml-1 rounded hover:bg-white/10 dbn-muted"
+        aria-label="Expand table structure"
+        class="w-6 h-6 -ml-1 flex items-center justify-center rounded dbn-hover dbn-muted"
         title="Expand table structure"
         @click.stop="emit('toggle-expand')"
       >

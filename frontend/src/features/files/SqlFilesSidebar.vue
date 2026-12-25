@@ -5,6 +5,7 @@ import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContext
 import AppIcon from "@/components/ui/AppIcon.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import SqlFileTreeNode from "@/features/files/SqlFileTreeNode.vue";
+import { handleListKeydown } from "@/composables/useListKeyNav";
 
 const emit = defineEmits<{
   (e: "open-file", payload: { path: string; content: string }): void;
@@ -12,6 +13,7 @@ const emit = defineEmits<{
 
 const tree = ref<SqlFileNode[]>([]);
 const search = ref("");
+const listRef = ref<HTMLElement | null>(null);
 const expandedDirs = reactive<Record<string, boolean>>({});
 const newName = ref("");
 const parentPath = ref("default::");
@@ -288,7 +290,12 @@ defineExpose({ refresh: loadTree, toggleCreate, attachFolder });
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto p-1.5 space-y-0.5">
+    <div
+      ref="listRef"
+      tabindex="0"
+      class="flex-1 overflow-y-auto p-1.5 space-y-0.5 focus:outline-none"
+      @keydown="handleListKeydown($event, listRef)"
+    >
       <SqlFileTreeNode
         v-for="node in visibleTree"
         :key="node.path"

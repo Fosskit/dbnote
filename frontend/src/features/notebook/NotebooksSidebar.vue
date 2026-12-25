@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { ChevronDown, ChevronRight } from "lucide-vue-next";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
 import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
+import { handleListKeydown } from "@/composables/useListKeyNav";
 import { api, type ConnectionConfig, type NotebookLibrary, type NotebookMeta } from "@/lib/api";
 
 const props = defineProps<{
@@ -22,6 +23,16 @@ const showCreateNotebook = ref(false);
 const newNotebookName = ref("");
 const newNotebookDiaryMode = ref(false);
 const search = ref("");
+const listRef = ref<HTMLElement | null>(null);
+
+watch(
+  () => props.activePageId,
+  () => {
+    void nextTick(() => {
+      listRef.value?.querySelector<HTMLElement>('[data-nav-active="true"]')?.scrollIntoView({ block: "nearest" });
+    });
+  },
+);
 const ctxMenu = reactive<{
   open: boolean;
   x: number;
@@ -216,9 +227,16 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
     </div>
 
     <!-- Collapsible Tree: Notebook -> Pages / Diary Entries -->
-    <div class="flex-1 overflow-y-auto p-1.5 space-y-1">
+    <div
+      ref="listRef"
+      tabindex="0"
+      class="flex-1 overflow-y-auto p-1.5 space-y-1 focus:outline-none"
+      @keydown="handleListKeydown($event, listRef)"
+    >
       <div v-for="nb in filteredNotebooks" :key="nb.id" class="space-y-0.5">
         <div
+          data-nav-item
+          tabindex="-1"
           class="group flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
           @click="expandedNotebooks[nb.id] = !(expandedNotebooks[nb.id] ?? true)"
           @contextmenu.prevent="openNotebookMenu($event, nb)"
@@ -267,6 +285,9 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
             v-for="pg in pagesFor(nb.id)"
             :key="pg.id"
             role="button"
+            data-nav-item
+            tabindex="-1"
+            :data-nav-active="activePageId === pg.id ? 'true' : undefined"
             class="group flex items-center justify-between px-2 py-1 rounded border border-transparent cursor-pointer"
             :class="activePageId === pg.id ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
             @click="emit('open-page', { pageId: pg.id, title: pg.title, diaryMode: !!nb.diaryMode })"

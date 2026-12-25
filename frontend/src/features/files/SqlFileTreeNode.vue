@@ -22,6 +22,8 @@ const emit = defineEmits<{
 <template>
   <div v-if="node.isDir">
     <div
+      data-nav-item
+      tabindex="-1"
       class="group flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
       @click="emit('toggle-dir', node.path)"
       @contextmenu.prevent="emit('context-menu', { event: $event, node })"
@@ -76,6 +78,8 @@ const emit = defineEmits<{
 
   <div
     v-else
+    data-nav-item
+    tabindex="-1"
     class="group flex items-center justify-between px-1.5 py-1 pl-5 rounded hover:opacity-85 cursor-pointer"
     @click="emit('open-file', node.path)"
     @contextmenu.prevent="emit('context-menu', { event: $event, node })"

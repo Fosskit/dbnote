@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AppIcon, { type AppIconName } from "@/components/ui/AppIcon.vue";
 
 export interface ContextMenuItem {
@@ -43,11 +43,39 @@ function handleGlobalMouseDown(ev: MouseEvent) {
 }
 
 function handleGlobalKeyDown(ev: KeyboardEvent) {
-  if (props.open && ev.key === "Escape") {
+  if (!props.open) return;
+  if (ev.key === "Escape") {
     ev.preventDefault();
     emit("close");
+    return;
+  }
+  const items = Array.from(menuRef.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []);
+  if (items.length === 0) return;
+  const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+  if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    items[(activeIdx + 1) % items.length].focus();
+  } else if (ev.key === "ArrowUp") {
+    ev.preventDefault();
+    items[(activeIdx - 1 + items.length) % items.length].focus();
+  } else if (ev.key === "Home") {
+    ev.preventDefault();
+    items[0].focus();
+  } else if (ev.key === "End") {
+    ev.preventDefault();
+    items[items.length - 1].focus();
   }
 }
+
+watch(
+  () => props.open,
+  async (isOpen) => {
+    if (!isOpen) return;
+    await nextTick();
+    const first = menuRef.value?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+    first?.focus();
+  },
+);
 
 function handleGlobalScroll() {
   if (props.open) emit("close");
@@ -71,17 +99,19 @@ onBeforeUnmount(() => {
     <div
       v-if="open"
       ref="menuRef"
+      role="menu"
       class="fixed z-[100] min-w-[205px] max-w-[260px] rounded-lg border dbn-border dbn-elevated shadow-2xl py-1 text-xs select-none"
       :style="clampedPosition"
       @contextmenu.prevent
     >
       <template v-for="item in items" :key="item.id">
-        <div v-if="item.divider" class="my-1 border-t dbn-border" />
+        <div v-if="item.divider" role="separator" class="my-1 border-t dbn-border" />
         <button
           v-else
           type="button"
+          role="menuitem"
           :disabled="item.disabled"
-          class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:opacity-90 disabled:opacity-40"
+          class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left dbn-hover disabled:opacity-40"
           :class="item.danger ? 'text-rose-400' : ''"
           @click="
             emit('select', item.id);

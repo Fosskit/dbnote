@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { ChevronDown, ChevronRight } from "lucide-vue-next";
 import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
+import { handleListKeydown } from "@/composables/useListKeyNav";
 import { api, type SnapshotSummary } from "@/lib/api";
 
 const emit = defineEmits<{
@@ -12,6 +13,7 @@ const emit = defineEmits<{
 const snapshots = ref<SnapshotSummary[]>([]);
 const loading = ref(false);
 const search = ref("");
+const listRef = ref<HTMLElement | null>(null);
 const expandedGroups = reactive<Record<string, boolean>>({});
 
 const ctxMenu = reactive<{
@@ -112,13 +114,20 @@ defineExpose({ refresh: loadSnapshots });
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto p-1.5 space-y-1">
+    <div
+      ref="listRef"
+      tabindex="0"
+      class="flex-1 overflow-y-auto p-1.5 space-y-1 focus:outline-none"
+      @keydown="handleListKeydown($event, listRef)"
+    >
       <div v-if="loading && snapshots.length === 0" class="dbn-muted p-3 text-center">
         Loading snapshots...
       </div>
 
       <div v-for="grp in grouped" :key="grp.name" class="space-y-0.5">
         <div
+          data-nav-item
+          tabindex="-1"
           class="flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
           @click="expandedGroups[grp.name] = !(expandedGroups[grp.name] ?? true)"
         >
@@ -135,6 +144,8 @@ defineExpose({ refresh: loadSnapshots });
           <div
             v-for="s in grp.items"
             :key="s.id"
+            data-nav-item
+            tabindex="-1"
             class="group flex items-start justify-between gap-1.5 px-2 py-1.5 rounded border border-transparent hover:opacity-90 cursor-pointer"
             @click="emit('open-snapshot', { snapshot: s, tab: 'data' })"
             @contextmenu.prevent="openMenu($event, s)"

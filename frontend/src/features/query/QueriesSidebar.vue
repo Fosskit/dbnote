@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
 import { ChevronDown, ChevronRight } from "lucide-vue-next";
 import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
+import { handleListKeydown } from "@/composables/useListKeyNav";
 import type { ConnectionConfig, SavedQuery } from "@/lib/api";
 
 const props = defineProps<{
@@ -18,7 +19,17 @@ const emit = defineEmits<{
 }>();
 
 const search = ref("");
+const listRef = ref<HTMLElement | null>(null);
 const expandedGroups = reactive<Record<string, boolean>>({});
+
+watch(
+  () => props.activeQueryId,
+  () => {
+    void nextTick(() => {
+      listRef.value?.querySelector<HTMLElement>('[data-nav-active="true"]')?.scrollIntoView({ block: "nearest" });
+    });
+  },
+);
 const ctxMenu = reactive<{
   open: boolean;
   x: number;
@@ -101,9 +112,16 @@ const groupedQueries = computed(() => {
     </div>
 
     <!-- Tree View Grouped by Connection -->
-    <div class="flex-1 overflow-y-auto p-1.5 space-y-1">
+    <div
+      ref="listRef"
+      tabindex="0"
+      class="flex-1 overflow-y-auto p-1.5 space-y-1 focus:outline-none"
+      @keydown="handleListKeydown($event, listRef)"
+    >
       <div v-for="grp in groupedQueries" :key="grp.key" class="space-y-0.5">
         <div
+          data-nav-item
+          tabindex="-1"
           class="flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
           @click="expandedGroups[grp.key] = !(expandedGroups[grp.key] ?? true)"
           @contextmenu.prevent="openGroupMenu($event)"
@@ -126,6 +144,9 @@ const groupedQueries = computed(() => {
             v-for="q in grp.items"
             :key="q.id"
             role="button"
+            data-nav-item
+            tabindex="-1"
+            :data-nav-active="activeQueryId === q.id ? 'true' : undefined"
             class="group flex items-center justify-between gap-1.5 px-2 py-1 rounded border border-transparent cursor-pointer"
             :class="activeQueryId === q.id ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
             @click="emit('open-query', q)"

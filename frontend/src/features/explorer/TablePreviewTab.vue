@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import {
   Check,
   ChevronLeft,
@@ -51,6 +51,53 @@ let loadSeq = 0;
 // Inline editing state
 const txMode = ref<"auto" | "manual">("auto");
 const selectedRowIndex = ref<number | null>(null);
+const rowRefs = new Map<number, HTMLElement>();
+
+function setRowRef(idx: number, el: unknown) {
+  if (el instanceof HTMLElement) {
+    rowRefs.set(idx, el);
+  } else {
+    rowRefs.delete(idx);
+  }
+}
+
+function handleGridKeydown(ev: KeyboardEvent) {
+  if (editingCell.value !== null || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const target = ev.target as HTMLElement | null;
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  ) {
+    return;
+  }
+  const rows = rowsPage.value?.rows;
+  if (!rows || rows.length === 0) return;
+
+  let next: number | null = null;
+  if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    next = selectedRowIndex.value === null ? 0 : Math.min(rows.length - 1, selectedRowIndex.value + 1);
+  } else if (ev.key === "ArrowUp") {
+    ev.preventDefault();
+    next = selectedRowIndex.value === null ? rows.length - 1 : Math.max(0, selectedRowIndex.value - 1);
+  } else if (ev.key === "Home") {
+    ev.preventDefault();
+    next = 0;
+  } else if (ev.key === "End") {
+    ev.preventDefault();
+    next = rows.length - 1;
+  }
+
+  if (next !== null) {
+    selectedRowIndex.value = next;
+    void nextTick(() => {
+      rowRefs.get(next)?.scrollIntoView({ block: "nearest" });
+    });
+  }
+}
 const editingCell = ref<{ rowIdx: number; colIdx: number } | null>(null);
 const editingValue = ref("");
 const stagedEdits = reactive<Record<string, unknown>>({});
@@ -333,7 +380,7 @@ onMounted(() => {
         <button
           type="button"
           class="px-2 py-1 rounded border dbn-border text-[11px]"
-          :class="txMode === 'manual' ? 'border-amber-600 text-amber-400 bg-amber-950/30' : ''"
+          :class="txMode === 'manual' ? 'dbn-alert-warning' : ''"
           title="Toggle Auto / Manual transaction staging"
           @click="txMode = txMode === 'auto' ? 'manual' : 'auto'"
         >
@@ -427,7 +474,7 @@ onMounted(() => {
 
     <!-- Data Grid -->
     <template v-if="viewTab === 'data'">
-      <div class="flex-1 overflow-auto">
+      <div tabindex="0" class="flex-1 overflow-auto focus:outline-none" @keydown="handleGridKeydown">
         <table v-if="rowsPage" class="w-full border-collapse">
           <thead class="sticky top-0 dbn-elevated border-b dbn-border z-10">
             <tr>
@@ -452,13 +499,13 @@ onMounted(() => {
             <tr
               v-for="(ins, iIdx) in insertedRows"
               :key="`ins-${iIdx}`"
-              class="border-b border-emerald-800/50 bg-emerald-950/20"
+              class="border-b dbn-row-inserted"
             >
-              <td class="px-2.5 py-1 font-mono text-emerald-400 border-r border-zinc-800">+{{ iIdx + 1 }}</td>
-              <td v-for="col in rowsPage.columns" :key="col" class="px-1.5 py-0.5 border-r border-zinc-800">
+              <td class="px-2.5 py-1 font-mono dbn-text-success border-r dbn-border">+{{ iIdx + 1 }}</td>
+              <td v-for="col in rowsPage.columns" :key="col" class="px-1.5 py-0.5 border-r dbn-border">
                 <input
                   v-model="ins[col]"
-                  class="w-full bg-zinc-950 border border-emerald-700/60 rounded px-1.5 py-0.5 font-mono text-xs"
+                  class="w-full dbn-input border border-emerald-500/50 rounded px-1.5 py-0.5 font-mono text-xs"
                 />
               </td>
             </tr>
@@ -467,7 +514,8 @@ onMounted(() => {
             <tr
               v-for="(row, rIdx) in rowsPage.rows"
               :key="rIdx"
-              class="border-b dbn-border cursor-pointer"
+              :ref="(el) => setRowRef(rIdx, el)"
+              class="border-b dbn-border cursor-pointer scroll-mt-12"
               :class="[
                 selectedRowIndex === rIdx ? 'dbn-accent-active' : 'hover:opacity-90',
                 deletedRowIndices.has(rIdx) ? 'bg-rose-500/15 line-through opacity-70' : '',
