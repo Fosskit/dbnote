@@ -36,7 +36,7 @@ const emit = defineEmits<{
         <ChevronRight v-else class="w-3 h-3 dbn-muted flex-shrink-0" />
         <AppIcon
           :name="node.isRoot ? 'sql-files' : 'folder'"
-          size-class="w-3.5 h-3.5 text-amber-400 flex-shrink-0"
+          size-class="w-3.5 h-3.5 dbn-text-warning flex-shrink-0"
         />
         <span class="truncate" :class="node.isRoot ? 'font-medium' : ''">{{ node.name }}</span>
       </span>
@@ -45,7 +45,7 @@ const emit = defineEmits<{
         v-if="node.isRoot && node.rootId && node.rootId !== 'default'"
         type="button"
         title="Detach Folder"
-        class="opacity-0 group-hover:opacity-100 dbn-muted hover:text-amber-400 p-0.5"
+        class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:text-[var(--dbn-warning)] w-6 h-6 flex items-center justify-center rounded"
         @click.stop="emit('detach-root', node.rootId)"
       >
         <AppIcon name="unlink" size-class="w-3 h-3" />
@@ -54,7 +54,7 @@ const emit = defineEmits<{
         v-else-if="!node.isRoot"
         type="button"
         title="Delete Folder"
-        class="opacity-0 group-hover:opacity-100 dbn-muted hover:text-rose-400 p-0.5"
+        class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:text-[var(--dbn-danger)] w-6 h-6 flex items-center justify-center rounded"
         @click.stop="emit('delete-node', node.path)"
       >
         <AppIcon name="trash" size-class="w-3 h-3" />
@@ -91,7 +91,7 @@ const emit = defineEmits<{
     <button
       type="button"
       title="Delete File"
-      class="opacity-0 group-hover:opacity-100 dbn-muted hover:text-rose-400 p-0.5"
+      class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:text-[var(--dbn-danger)] w-6 h-6 flex items-center justify-center rounded"
       @click.stop="emit('delete-node', node.path)"
     >
       <AppIcon name="trash" size-class="w-3 h-3" />

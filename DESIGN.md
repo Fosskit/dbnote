@@ -28,9 +28,9 @@ DBNote is a desktop-first database IDE and SQL notebook built with Vue 3, TypeSc
 
 ### Semantic Utility Classes
 
-- Surfaces: `.dbn-canvas`, `.dbn-rail`, `.dbn-panel`, `.dbn-panel-card`, `.dbn-elevated`, `.dbn-input`, `.dbn-border`, `.dbn-muted`
-- Interactive states: `.dbn-hover`, `.dbn-hover-subtle`, `.dbn-option-hover`, `.dbn-accent-btn`, `.dbn-accent-active`, `.dbn-divider`
-- Semantic alerts & status: `.dbn-alert-error`, `.dbn-alert-success`, `.dbn-alert-warning`, `.dbn-badge-prod`, `.dbn-text-success`, `.dbn-text-danger`, `.dbn-text-warning`, `.dbn-row-inserted`
+- Surfaces: `.dbn-canvas`, `.dbn-rail`, `.dbn-panel`, `.dbn-panel-card`, `.dbn-elevated`, `.dbn-input`, `.dbn-border`, `.dbn-muted`, `.dbn-track`, `.dbn-surface-subtle`
+- Interactive states: `.dbn-hover`, `.dbn-hover-subtle`, `.dbn-option-hover`, `.dbn-accent-btn`, `.dbn-btn-success`, `.dbn-btn-info`, `.dbn-btn-danger`, `.dbn-accent-active`, `.dbn-divider`
+- Semantic alerts & status: `.dbn-alert-error`, `.dbn-alert-success`, `.dbn-alert-warning`, `.dbn-badge-prod`, `.dbn-text-info`, `.dbn-text-success`, `.dbn-text-danger`, `.dbn-text-warning`, `.dbn-text-violet`, `.dbn-text-indigo`, `.dbn-row-inserted`
 
 ## Shared UI Primitives
 
@@ -44,7 +44,7 @@ DBNote is a desktop-first database IDE and SQL notebook built with Vue 3, TypeSc
 
 ## Accessibility & Performance Rules
 
-- Never use dark-only Tailwind utilities (`hover:bg-white/*`, `bg-zinc-950`, `text-zinc-*`) in shared components; use `--dbn-*` tokens.
-- Keep interactive icon/close targets at `>= 24x24px` (`w-6 h-6` minimum).
+- Never use dark-only Tailwind utilities (`hover:bg-white/*`, `bg-zinc-950`, `text-zinc-*`) or dark-tuned `text-*-400` in shared components; use `--dbn-*` tokens and semantic `.dbn-text-*` / `.dbn-btn-*` classes.
+- Keep interactive icon/close targets at `>= 24x24px` (`w-6 h-6` minimum) and functional UI text at `>= 11px` (`text-[11px]` floor).
 - Non-default `@fontsource/*` packages are lazy-loaded in `useTheme.ts`; keep `main.ts` limited to default fonts.
-- Respect `prefers-reduced-motion: reduce` for transitions and smooth scrolling.
+- Respect `prefers-reduced-motion: reduce` for transitions, smooth scrolling, and loading spinners.

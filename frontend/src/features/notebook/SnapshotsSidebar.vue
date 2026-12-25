@@ -117,7 +117,7 @@ defineExpose({ refresh: loadSnapshots });
     <div
       ref="listRef"
       tabindex="0"
-      class="flex-1 overflow-y-auto p-1.5 space-y-1 focus:outline-none"
+      class="flex-1 overflow-y-auto p-1.5 space-y-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
       @keydown="handleListKeydown($event, listRef)"
     >
       <div v-if="loading && snapshots.length === 0" class="dbn-muted p-3 text-center">
@@ -134,10 +134,10 @@ defineExpose({ refresh: loadSnapshots });
           <span class="flex items-center gap-1.5 font-medium truncate">
             <ChevronDown v-if="expandedGroups[grp.name] ?? true" class="w-3.5 h-3.5 dbn-muted" />
             <ChevronRight v-else class="w-3.5 h-3.5 dbn-muted" />
-            <AppIcon name="notebook" size-class="w-3.5 h-3.5 text-indigo-400 flex-shrink-0" />
+            <AppIcon name="notebook" size-class="w-3.5 h-3.5 dbn-text-indigo flex-shrink-0" />
             <span class="truncate">{{ grp.name }}</span>
           </span>
-          <span class="text-[10px] dbn-muted px-1">{{ grp.items.length }}</span>
+          <span class="text-[11px] dbn-muted px-1">{{ grp.items.length }}</span>
         </div>
 
         <div v-if="expandedGroups[grp.name] ?? true" class="pl-4 space-y-0.5">
@@ -151,17 +151,17 @@ defineExpose({ refresh: loadSnapshots });
             @contextmenu.prevent="openMenu($event, s)"
           >
             <div class="flex items-start gap-1.5 min-w-0">
-              <AppIcon name="camera" size-class="w-3.5 h-3.5 text-emerald-400 flex-shrink-0 mt-0.5" />
+              <AppIcon name="camera" size-class="w-3.5 h-3.5 dbn-text-success flex-shrink-0 mt-0.5" />
               <div class="min-w-0">
                 <div class="font-medium truncate">{{ s.pageTitle }} · {{ s.blockTitle }}</div>
-                <div class="text-[10px] dbn-muted truncate">
+                <div class="text-[11px] dbn-muted truncate">
                   {{ s.totalRows.toLocaleString() }} rows · {{ s.columns.length }} cols · {{ formatTime(s.createdAt) }}
                 </div>
               </div>
             </div>
             <button
               type="button"
-              class="opacity-0 group-hover:opacity-100 dbn-muted hover:text-rose-400 p-0.5"
+              class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:text-[var(--dbn-danger)] w-6 h-6 flex items-center justify-center rounded"
               title="Delete Snapshot"
               @click.stop="deleteSnap(s.id)"
             >

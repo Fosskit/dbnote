@@ -86,7 +86,7 @@ onMounted(() => void loadPage());
     <template v-else>
       <div class="flex items-center justify-between px-4 py-2 border-b dbn-border dbn-panel flex-shrink-0">
         <div class="flex items-center gap-2">
-          <CalendarClock v-if="diaryMode" class="w-4 h-4 text-amber-400 flex-shrink-0" />
+          <CalendarClock v-if="diaryMode" class="w-4 h-4 dbn-text-warning flex-shrink-0" />
           <input
             v-model="page.title"
             :readonly="!!diaryMode"

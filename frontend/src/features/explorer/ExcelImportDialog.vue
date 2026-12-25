@@ -394,7 +394,7 @@ async function runImport() {
       <!-- Header -->
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border dbn-elevated flex-shrink-0">
         <div class="flex items-center gap-2.5">
-          <FileSpreadsheet class="w-4 h-4 text-emerald-400" />
+          <FileSpreadsheet class="w-4 h-4 dbn-text-success" />
           <div>
             <h2 class="text-sm font-semibold">Import Excel Data</h2>
             <p class="text-[11px] dbn-muted">
@@ -425,7 +425,7 @@ async function runImport() {
           @dragover.prevent
           @drop.prevent="onDrop"
         >
-          <Upload class="w-8 h-8 text-emerald-400" />
+          <Upload class="w-8 h-8 dbn-text-success" />
           <div class="text-center space-y-1">
             <div class="text-sm font-medium">
               {{ loadingPreview ? "Reading Excel workbook..." : "Drop an Excel file (.xlsx / .xlsm) here or click to browse" }}
@@ -441,10 +441,10 @@ async function runImport() {
           <div class="grid grid-cols-12 gap-2.5 p-3 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
             <div class="col-span-4 flex items-center justify-between gap-2 rounded border dbn-border dbn-panel px-2.5 py-1.5">
               <div class="flex items-center gap-2 min-w-0">
-                <FileSpreadsheet class="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                <FileSpreadsheet class="w-4 h-4 dbn-text-success flex-shrink-0" />
                 <div class="min-w-0">
                   <div class="font-medium truncate">{{ filename }}</div>
-                  <div class="text-[10px] dbn-muted">{{ preview.totalRows.toLocaleString() }} rows · {{ preview.columns.length }} columns</div>
+                  <div class="text-[11px] dbn-muted">{{ preview.totalRows.toLocaleString() }} rows · {{ preview.columns.length }} columns</div>
                 </div>
               </div>
               <button
@@ -457,7 +457,7 @@ async function runImport() {
             </div>
 
             <div class="col-span-3 space-y-1">
-              <label class="text-[10px] dbn-muted uppercase tracking-wider">Sheet</label>
+              <label class="text-[11px] dbn-muted uppercase tracking-wider">Sheet</label>
               <AppSelect
                 v-model="selectedSheet"
                 :options="sheetOptions"
@@ -474,17 +474,17 @@ async function runImport() {
             </div>
 
             <div class="col-span-3 space-y-1">
-              <label class="text-[10px] dbn-muted uppercase tracking-wider">Connection</label>
+              <label class="text-[11px] dbn-muted uppercase tracking-wider">Connection</label>
               <AppSelect v-model="targetConnectionId" :options="connectionOptions" placeholder="Select connection..." />
             </div>
 
             <div class="col-span-3 space-y-1">
-              <label class="text-[10px] dbn-muted uppercase tracking-wider">Database</label>
+              <label class="text-[11px] dbn-muted uppercase tracking-wider">Database</label>
               <AppSelect v-model="targetDatabase" :options="databaseOptions" placeholder="Select database..." />
             </div>
 
             <div class="col-span-4 space-y-1">
-              <label class="text-[10px] dbn-muted uppercase tracking-wider">Import Mode</label>
+              <label class="text-[11px] dbn-muted uppercase tracking-wider">Import Mode</label>
               <div class="grid grid-cols-2 gap-1 rounded border dbn-border dbn-panel p-0.5">
                 <button
                   type="button"
@@ -506,7 +506,7 @@ async function runImport() {
             </div>
 
             <div class="col-span-5 space-y-1">
-              <label class="text-[10px] dbn-muted uppercase tracking-wider">
+              <label class="text-[11px] dbn-muted uppercase tracking-wider">
                 {{ mode === "create" ? "New Table Name" : "Target Table" }}
               </label>
               <input
@@ -586,7 +586,7 @@ async function runImport() {
                   </td>
                   <td class="px-2.5 py-2">
                     <div class="font-medium">{{ col.sourceName }}</div>
-                    <div class="text-[10px] dbn-muted truncate max-w-[260px]">
+                    <div class="text-[11px] dbn-muted truncate max-w-[260px]">
                       {{ preview.columns[col.sourceIndex]?.sampleValues.join(" · ") || "No non-empty samples" }}
                     </div>
                   </td>
@@ -616,7 +616,7 @@ async function runImport() {
                         :disabled="!col.include"
                         @update:model-value="onTogglePk(col, $event)"
                       />
-                      <KeyRound v-if="col.primaryKey" class="w-3 h-3 text-amber-400" />
+                      <KeyRound v-if="col.primaryKey" class="w-3 h-3 dbn-text-warning" />
                     </div>
                   </td>
                   <td class="px-2.5 py-2 text-center">
@@ -641,7 +641,7 @@ async function runImport() {
                 <tr v-for="m in mappings" :key="m.sourceIndex" class="border-b dbn-border last:border-b-0">
                   <td class="px-3 py-2">
                     <div class="font-medium">{{ m.sourceName }}</div>
-                    <div class="text-[10px] dbn-muted truncate max-w-[360px]">
+                    <div class="text-[11px] dbn-muted truncate max-w-[360px]">
                       {{ preview.columns[m.sourceIndex]?.sampleValues.join(" · ") || "No non-empty samples" }}
                     </div>
                   </td>

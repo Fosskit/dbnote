@@ -557,7 +557,7 @@ async function runTransfer() {
       <!-- Header -->
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border dbn-elevated flex-shrink-0">
         <div class="flex items-center gap-2.5">
-          <Database class="w-4 h-4 text-sky-400" />
+          <Database class="w-4 h-4 dbn-text-info" />
           <div>
             <h2 class="text-sm font-semibold">{{ source.title }}</h2>
             <p class="text-[11px] dbn-muted">
@@ -575,19 +575,19 @@ async function runTransfer() {
         <!-- Target Configuration -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 p-3 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
           <div class="lg:col-span-3 space-y-1">
-            <label class="text-[10px] dbn-muted uppercase">Target Server / Connection</label>
+            <label class="text-[11px] dbn-muted uppercase">Target Server / Connection</label>
             <AppSelect v-model="targetConnectionId" :options="connectionOptions" />
           </div>
           <div class="lg:col-span-3 space-y-1">
-            <label class="text-[10px] dbn-muted uppercase">Target Database</label>
+            <label class="text-[11px] dbn-muted uppercase">Target Database</label>
             <AppSelect v-model="targetDatabase" :options="databaseOptions" />
           </div>
           <div class="lg:col-span-3 space-y-1">
-            <label class="text-[10px] dbn-muted uppercase">Transfer Mode</label>
+            <label class="text-[11px] dbn-muted uppercase">Transfer Mode</label>
             <AppSelect v-model="strategy" :options="strategyOptions" />
           </div>
           <div class="lg:col-span-3 space-y-1">
-            <label class="text-[10px] dbn-muted uppercase">
+            <label class="text-[11px] dbn-muted uppercase">
               {{ strategy === "create" ? "New Table Name" : "Target Table" }}
             </label>
             <input
@@ -612,14 +612,14 @@ async function runTransfer() {
           <div class="flex items-center gap-1.5 flex-shrink-0">
             <button
               type="button"
-              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[10px] hover:opacity-90"
+              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[11px] hover:opacity-90"
               @click="targetTableInput = suggestedUniqueName; strategy = 'create'"
             >
               Rename to {{ suggestedUniqueName }}
             </button>
             <button
               type="button"
-              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[10px] hover:opacity-90"
+              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[11px] hover:opacity-90"
               @click="existingTargetTable = existingTables.find((t) => t.toLowerCase() === targetTableInput.trim().toLowerCase()) || existingTargetTable; strategy = 'append'"
             >
               Append Rows
@@ -627,7 +627,7 @@ async function runTransfer() {
             <button
               v-if="currentDriver !== 'clickhouse'"
               type="button"
-              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[10px] hover:opacity-90"
+              class="px-2 py-0.5 rounded border dbn-border dbn-panel text-[11px] hover:opacity-90"
               @click="existingTargetTable = existingTables.find((t) => t.toLowerCase() === targetTableInput.trim().toLowerCase()) || existingTargetTable; strategy = 'replace'"
             >
               Replace (Upsert)
@@ -720,12 +720,12 @@ async function runTransfer() {
                 <td class="px-2.5 py-2"><AppCheckbox v-model="col.include" /></td>
                 <td class="px-2.5 py-2">
                   <div class="font-medium">{{ col.sourceName }}</div>
-                  <div class="text-[10px] dbn-muted truncate max-w-[260px]">
+                  <div class="text-[11px] dbn-muted truncate max-w-[260px]">
                     {{ col.comment || inferred[col.sourceIndex]?.sampleValues.join(" · ") || "" }}
                   </div>
                 </td>
                 <td class="px-2.5 py-2">
-                  <input v-model="col.targetName" :disabled="!col.include" class="w-full rounded border dbn-input px-2 py-1 text-xs font-mono" />
+                  <input v-model="col.targetName" :aria-label="`Target column for ${col.sourceName}`" :disabled="!col.include" class="w-full rounded border dbn-input px-2 py-1 text-xs font-mono" />
                 </td>
                 <td class="px-2.5 py-2">
                   <AppSelect v-model="col.dataType" :options="dataTypeOptions" :disabled="!col.include" />
@@ -736,7 +736,7 @@ async function runTransfer() {
                 <td class="px-2.5 py-2 text-center">
                   <div class="inline-flex items-center gap-1">
                     <AppCheckbox :model-value="col.primaryKey" :disabled="!col.include" @update:model-value="onTogglePk(col, $event)" />
-                    <KeyRound v-if="col.primaryKey" class="w-3 h-3 text-amber-400" />
+                    <KeyRound v-if="col.primaryKey" class="w-3 h-3 dbn-text-warning" />
                   </div>
                 </td>
                 <td class="px-2.5 py-2 text-center">

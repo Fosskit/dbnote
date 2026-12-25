@@ -674,12 +674,12 @@ const railPanels: Array<{
   title: string;
   activeColor: string;
 }> = [
-  { id: "explorer", icon: "database", title: "Connections & Database Explorer", activeColor: "text-sky-400" },
-  { id: "queries", icon: "query", title: "Saved Queries", activeColor: "text-cyan-400" },
-  { id: "notebooks", icon: "notebook", title: "Notebooks & Diary", activeColor: "text-indigo-400" },
-  { id: "sql-files", icon: "sql-files", title: "File Explorer", activeColor: "text-amber-400" },
-  { id: "snapshots", icon: "camera", title: "Snapshots & Data Analytics", activeColor: "text-pink-400" },
-  { id: "active-connections", icon: "activity", title: "Active Sessions & Pool Guard", activeColor: "text-emerald-400" },
+  { id: "explorer", icon: "database", title: "Connections & Database Explorer", activeColor: "dbn-text-info" },
+  { id: "queries", icon: "query", title: "Saved Queries", activeColor: "dbn-text-info" },
+  { id: "notebooks", icon: "notebook", title: "Notebooks & Diary", activeColor: "dbn-text-indigo" },
+  { id: "sql-files", icon: "sql-files", title: "File Explorer", activeColor: "dbn-text-warning" },
+  { id: "snapshots", icon: "camera", title: "Snapshots & Data Analytics", activeColor: "dbn-text-danger" },
+  { id: "active-connections", icon: "activity", title: "Active Sessions & Pool Guard", activeColor: "dbn-text-success" },
 ];
 
 const explorerExpandedConns = ref<string[]>([]);
@@ -929,7 +929,7 @@ const dockCommonListeners = {
             type="button"
             :aria-label="item.title"
             :aria-pressed="isPanelVisible(item.id)"
-            class="w-8 h-8 rounded-md flex items-center justify-center transition-all"
+            class="w-8 h-8 rounded-md flex items-center justify-center transition-colors"
             :class="
               isPanelVisible(item.id)
                 ? 'dbn-elevated border dbn-border opacity-100'
@@ -950,12 +950,12 @@ const dockCommonListeners = {
             title="Tools &amp; Automation Hub"
             @click="toolsPopupOpen = true"
           >
-            <Wrench class="w-4 h-4 text-amber-400" />
+            <Wrench class="w-4 h-4 dbn-text-warning" />
           </button>
           <button
             type="button"
             aria-label="Appearance & Icon Themes"
-            class="w-8 h-8 rounded-md flex items-center justify-center text-violet-400 opacity-80 hover:opacity-100"
+            class="w-8 h-8 rounded-md flex items-center justify-center dbn-text-violet opacity-80 hover:opacity-100"
             title="Appearance & Icon Themes"
             @click="appearanceDialogOpen = true"
           >
@@ -1027,15 +1027,15 @@ const dockCommonListeners = {
                   class="flex items-center gap-1.5 pl-2.5 pr-1 h-full"
                   @click="activeTabId = tab.id"
                 >
-                  <AppIcon v-if="tab.kind === 'table'" name="table" size-class="w-3.5 h-3.5 text-emerald-400" />
-                  <AppIcon v-else-if="tab.kind === 'notebook-page'" name="notebook" size-class="w-3.5 h-3.5 text-indigo-400" />
-                  <AppIcon v-else name="query" size-class="w-3.5 h-3.5 text-cyan-400" />
+                  <AppIcon v-if="tab.kind === 'table'" name="table" size-class="w-3.5 h-3.5 dbn-text-success" />
+                  <AppIcon v-else-if="tab.kind === 'notebook-page'" name="notebook" size-class="w-3.5 h-3.5 dbn-text-indigo" />
+                  <AppIcon v-else name="query" size-class="w-3.5 h-3.5 dbn-text-info" />
                   <span>{{ tab.title }}</span>
                 </button>
                 <button
                   type="button"
                   :aria-label="`Close ${tab.title}`"
-                  class="w-6 h-6 flex items-center justify-center rounded hover:text-rose-400 dbn-hover mr-0.5"
+                  class="w-6 h-6 flex items-center justify-center rounded hover:text-[var(--dbn-danger)] dbn-hover mr-0.5"
                   @click.stop="closeTab(tab.id)"
                 >
                   <X class="w-3 h-3" />
@@ -1185,12 +1185,12 @@ const dockCommonListeners = {
           <span>({{ activeConnection.driver }})</span>
         </span>
         <span v-else class="flex-shrink-0">No active connection</span>
-        <span v-if="activeTx?.inTransaction" class="text-amber-400 flex-shrink-0">
+        <span v-if="activeTx?.inTransaction" class="dbn-text-warning flex-shrink-0">
           Manual Tx ({{ activeTx.pendingStatements }} pending)
         </span>
         <span
           v-if="copiedTableWithName"
-          class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30 truncate max-w-[360px]"
+          class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-500/15 dbn-text-info border border-sky-500/30 truncate max-w-[360px]"
           title="Copied table ready to paste (Ctrl+V or right-click target database)"
         >
           <ClipboardCopy class="w-3 h-3 flex-shrink-0" />
@@ -1207,7 +1207,7 @@ const dockCommonListeners = {
         <button
           type="button"
           class="px-2 py-0.5 rounded dbn-hover-subtle inline-flex items-center gap-1 transition-colors"
-          :class="runningJobsCount > 0 ? 'text-sky-400 font-medium' : ''"
+          :class="runningJobsCount > 0 ? 'dbn-text-info font-medium' : ''"
           title="Toggle Floating Progress Panel"
           @click="floatingProgressOpen = !floatingProgressOpen"
         >
@@ -1224,7 +1224,7 @@ const dockCommonListeners = {
           <span>DBNote v{{ systemInfo?.version || "0.2.0-beta.4" }}</span>
           <span
             v-if="availableUpdate?.updateAvailable"
-            class="px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-400 text-[11px] font-sans font-medium"
+            class="px-1.5 py-0.5 rounded-full bg-sky-500/20 dbn-text-info text-[11px] font-sans font-medium"
           >
             Update v{{ availableUpdate.latestVersion }}
           </span>

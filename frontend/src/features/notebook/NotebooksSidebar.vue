@@ -230,7 +230,7 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
     <div
       ref="listRef"
       tabindex="0"
-      class="flex-1 overflow-y-auto p-1.5 space-y-1 focus:outline-none"
+      class="flex-1 overflow-y-auto p-1.5 space-y-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
       @keydown="handleListKeydown($event, listRef)"
     >
       <div v-for="nb in filteredNotebooks" :key="nb.id" class="space-y-0.5">
@@ -247,15 +247,15 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
             <AppIcon
               :name="nb.diaryMode ? 'diary' : 'notebook'"
               size-class="w-3.5 h-3.5 flex-shrink-0"
-              :class="nb.diaryMode ? 'text-amber-400' : 'text-indigo-400'"
+              :class="nb.diaryMode ? 'dbn-text-warning' : 'dbn-text-indigo'"
             />
             <span class="truncate">{{ nb.name }}</span>
           </span>
 
-          <span class="opacity-0 group-hover:opacity-100 flex items-center gap-0.5">
+          <span class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex items-center gap-0.5">
             <button
               type="button"
-              class="p-0.5 dbn-muted hover:opacity-100"
+              class="w-6 h-6 flex items-center justify-center rounded dbn-muted hover:opacity-100"
               :title="nb.diaryMode ? 'New Diary Entry (Now)' : 'New Page'"
               @click.stop="createPage(nb)"
             >
@@ -263,7 +263,7 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
             </button>
             <button
               type="button"
-              class="p-0.5 dbn-muted hover:opacity-100"
+              class="w-6 h-6 flex items-center justify-center rounded dbn-muted hover:opacity-100"
               :title="nb.diaryMode ? 'Switch to Standard Mode' : 'Switch to Diary Mode'"
               @click.stop="toggleNotebookDiaryMode(nb)"
             >
@@ -271,7 +271,7 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
             </button>
             <button
               type="button"
-              class="p-0.5 dbn-muted hover:text-rose-400"
+              class="w-6 h-6 flex items-center justify-center rounded dbn-muted hover:text-[var(--dbn-danger)]"
               title="Delete notebook"
               @click.stop="deleteNotebook(nb.id)"
             >
@@ -297,13 +297,13 @@ defineExpose({ refresh: loadLibrary, toggleCreateNotebook });
               <AppIcon
                 name="page"
                 size-class="w-3.5 h-3.5 flex-shrink-0"
-                :class="nb.diaryMode ? 'text-amber-400' : 'dbn-muted'"
+                :class="nb.diaryMode ? 'dbn-text-warning' : 'dbn-muted'"
               />
               <span class="truncate" :class="nb.diaryMode ? 'font-mono text-[11px]' : ''">{{ pg.title }}</span>
             </span>
             <button
               type="button"
-              class="opacity-0 group-hover:opacity-100 dbn-muted hover:text-rose-400 p-0.5"
+              class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:text-[var(--dbn-danger)] w-6 h-6 flex items-center justify-center rounded"
               title="Delete page"
               @click.stop="deletePage(pg.id)"
             >

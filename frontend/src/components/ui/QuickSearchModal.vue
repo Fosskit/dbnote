@@ -347,7 +347,7 @@ const MODE_TABS: Array<{ id: QuickSearchMode; label: string; shortcut: string }>
             @click="emit('update:mode', tab.id)"
           >
             <span>{{ tab.label }}</span>
-            <span class="text-[9px] opacity-70 font-mono">{{ tab.shortcut }}</span>
+            <span class="text-[11px] opacity-70 font-mono">{{ tab.shortcut }}</span>
           </button>
         </div>
         <button type="button" aria-label="Close" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover" @click="emit('close')">
@@ -397,7 +397,7 @@ const MODE_TABS: Array<{ id: QuickSearchMode; label: string; shortcut: string }>
               <div class="text-[11px] dbn-muted truncate">{{ item.subtitle }}</div>
             </div>
           </div>
-          <span v-if="item.badge" class="text-[10px] px-1.5 py-0.5 rounded border dbn-border dbn-elevated flex-shrink-0">
+          <span v-if="item.badge" class="text-[11px] px-1.5 py-0.5 rounded border dbn-border dbn-elevated flex-shrink-0">
             {{ item.badge }}
           </span>
         </button>

@@ -260,9 +260,9 @@ function exportGroupedCsv() {
 </script>
 
 <template>
-  <div class="flex h-full gap-3 overflow-hidden">
+  <div class="flex flex-col md:flex-row h-full gap-3 overflow-hidden">
     <!-- Left: Draggable Fields Palette -->
-    <aside class="w-56 flex-shrink-0 rounded-lg border dbn-border dbn-elevated flex flex-col overflow-hidden">
+    <aside class="w-full md:w-56 max-h-56 md:max-h-none flex-shrink-0 rounded-lg border dbn-border dbn-elevated flex flex-col overflow-hidden">
       <div class="px-2.5 py-2 border-b dbn-border font-semibold text-[11px] uppercase tracking-wider dbn-muted">
         Fields ({{ columns.length }})
       </div>
@@ -287,17 +287,17 @@ function exportGroupedCsv() {
           <span class="flex items-center gap-1.5 min-w-0">
             <GripVertical class="w-3 h-3 dbn-muted flex-shrink-0" />
             <span
-              class="text-[9px] font-mono px-1 rounded border dbn-border flex-shrink-0"
-              :class="numericColumns.has(field) ? 'text-sky-400' : 'text-amber-400'"
+              class="text-[11px] font-mono px-1 rounded border dbn-border flex-shrink-0"
+              :class="numericColumns.has(field) ? 'dbn-text-info' : 'dbn-text-warning'"
             >
               {{ numericColumns.has(field) ? "#" : "Aa" }}
             </span>
             <span class="truncate font-mono text-[11px]">{{ field }}</span>
           </span>
-          <span class="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 flex-shrink-0">
+          <span class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex items-center gap-0.5 flex-shrink-0">
             <button
               type="button"
-              class="px-1 py-0.5 rounded dbn-elevated text-[9px]"
+              class="px-1 py-0.5 rounded dbn-elevated text-[11px]"
               title="Add to Group By"
               @click="addGroupField(field)"
             >
@@ -305,7 +305,7 @@ function exportGroupedCsv() {
             </button>
             <button
               type="button"
-              class="px-1 py-0.5 rounded dbn-elevated text-[9px]"
+              class="px-1 py-0.5 rounded dbn-elevated text-[11px]"
               title="Add to Metrics"
               @click="addMetricField(field)"
             >
@@ -331,13 +331,13 @@ function exportGroupedCsv() {
         @drop.prevent="onDropToZone($event, 'group')"
       >
         <div class="flex items-center justify-between mb-1.5">
-          <span class="text-[10px] font-semibold uppercase tracking-wider dbn-muted">
+          <span class="text-[11px] font-semibold uppercase tracking-wider dbn-muted">
             Group By (Drag fields here)
           </span>
           <button
             v-if="groupByFields.length > 0"
             type="button"
-            class="text-[10px] dbn-muted hover:opacity-100"
+            class="text-[11px] dbn-muted hover:opacity-100"
             @click="groupByFields = []"
           >
             Clear
@@ -392,7 +392,7 @@ function exportGroupedCsv() {
         @drop.prevent="onDropToZone($event, 'metric')"
       >
         <div class="flex items-center justify-between mb-1.5">
-          <span class="text-[10px] font-semibold uppercase tracking-wider dbn-muted">
+          <span class="text-[11px] font-semibold uppercase tracking-wider dbn-muted">
             Metrics / Aggregations (Drag fields here or click + Add Metric)
           </span>
           <div class="flex items-center gap-2">
@@ -433,7 +433,7 @@ function exportGroupedCsv() {
             <button
               v-if="metrics.length > 1"
               type="button"
-              class="p-1 dbn-muted hover:text-rose-400"
+              class="p-1 dbn-muted hover:text-[var(--dbn-danger)]"
               title="Remove metric"
               @click="removeMetric(m.id)"
             >

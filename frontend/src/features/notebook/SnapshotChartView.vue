@@ -149,19 +149,19 @@ const pieSlices = computed(() => {
     <!-- Chart Controls -->
     <div class="grid grid-cols-12 gap-2.5 p-2.5 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
       <div class="col-span-3 space-y-1">
-        <label class="text-[10px] dbn-muted uppercase">Chart Type</label>
+        <label class="text-[11px] dbn-muted uppercase">Chart Type</label>
         <AppSelect v-model="chartType" :options="chartTypeOptions" />
       </div>
       <div class="col-span-3 space-y-1">
-        <label class="text-[10px] dbn-muted uppercase">Category (X Axis)</label>
+        <label class="text-[11px] dbn-muted uppercase">Category (X Axis)</label>
         <AppSelect v-model="xCol" :options="colOptions" />
       </div>
       <div class="col-span-3 space-y-1">
-        <label class="text-[10px] dbn-muted uppercase">Value (Y Axis)</label>
+        <label class="text-[11px] dbn-muted uppercase">Value (Y Axis)</label>
         <AppSelect v-model="yCol" :options="colOptions" />
       </div>
       <div class="col-span-3 space-y-1">
-        <label class="text-[10px] dbn-muted uppercase">Aggregation</label>
+        <label class="text-[11px] dbn-muted uppercase">Aggregation</label>
         <AppSelect v-model="aggKind" :options="aggOptions" />
       </div>
     </div>

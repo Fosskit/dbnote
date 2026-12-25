@@ -207,7 +207,7 @@ function copyDdl() {
           class="px-2.5 py-1 rounded border dbn-border dbn-elevated inline-flex items-center gap-1"
           @click="emit('open-data')"
         >
-          <Table2 class="w-3.5 h-3.5 text-emerald-400" /> View Data
+          <Table2 class="w-3.5 h-3.5 dbn-text-success" /> View Data
         </button>
         <button
           type="button"
@@ -229,9 +229,9 @@ function copyDdl() {
     <!-- Columns Tab -->
     <div v-if="activeTab === 'columns'" class="flex-1 flex flex-col gap-2.5 overflow-hidden">
       <div class="flex items-center gap-2 flex-wrap p-2.5 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
-        <input v-model="newColName" class="w-40 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="new_column" />
-        <input v-model="newColType" class="w-36 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="VARCHAR(255)" />
-        <input v-model="newColDefault" class="w-32 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="Default (optional)" />
+        <input v-model="newColName" aria-label="New column name" class="w-40 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="new_column" />
+        <input v-model="newColType" aria-label="New column data type" class="w-36 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="VARCHAR(255)" />
+        <input v-model="newColDefault" aria-label="New column default value" class="w-32 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="Default (optional)" />
         <AppCheckbox v-model="newColNullable" label="Nullable" />
         <button type="button" class="px-2.5 py-1 rounded dbn-accent-btn inline-flex items-center gap-1" @click="addColumn">
           <Plus class="w-3 h-3" /> Add Column
@@ -256,13 +256,13 @@ function copyDdl() {
               <td class="px-3 py-1.5">{{ col.dataType }}</td>
               <td class="px-3 py-1.5">{{ col.nullable ? "YES" : "NO" }}</td>
               <td class="px-3 py-1.5">
-                <KeyRound v-if="col.primaryKey" class="w-3.5 h-3.5 text-amber-400" />
+                <KeyRound v-if="col.primaryKey" class="w-3.5 h-3.5 dbn-text-warning" />
               </td>
               <td class="px-3 py-1.5 dbn-muted">{{ col.defaultValue ?? "-" }}</td>
               <td class="px-3 py-1.5 text-right">
                 <button
                   type="button"
-                  class="p-1 dbn-muted hover:text-rose-400"
+                  class="p-1 dbn-muted hover:text-[var(--dbn-danger)]"
                   title="Drop Column"
                   @click="runAlter({ action: 'drop_column', columnName: col.name })"
                 >
@@ -278,8 +278,8 @@ function copyDdl() {
     <!-- Indexes Tab -->
     <div v-else-if="activeTab === 'indexes'" class="flex-1 flex flex-col gap-2.5 overflow-hidden">
       <div class="flex items-center gap-2 flex-wrap p-2.5 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
-        <input v-model="newIdxName" class="w-40 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="idx_name" />
-        <input v-model="newIdxCol" class="w-48 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="col1, col2" />
+        <input v-model="newIdxName" aria-label="Index name" class="w-40 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="idx_name" />
+        <input v-model="newIdxCol" aria-label="Index columns" class="w-48 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="col1, col2" />
         <AppCheckbox v-model="newIdxUnique" label="Unique" />
         <button type="button" class="px-2.5 py-1 rounded dbn-accent-btn inline-flex items-center gap-1" @click="addIndex">
           <Plus class="w-3 h-3" /> Add Index
@@ -306,7 +306,7 @@ function copyDdl() {
               <td class="px-3 py-1.5 text-right">
                 <button
                   type="button"
-                  class="p-1 dbn-muted hover:text-rose-400"
+                  class="p-1 dbn-muted hover:text-[var(--dbn-danger)]"
                   title="Drop Index"
                   @click="runAlter({ action: 'drop_index', indexName: idx.name })"
                 >
@@ -322,10 +322,10 @@ function copyDdl() {
     <!-- Foreign Keys Tab -->
     <div v-else-if="activeTab === 'fks'" class="flex-1 flex flex-col gap-2.5 overflow-hidden">
       <div class="flex items-center gap-2 flex-wrap p-2.5 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
-        <input v-model="newFkName" class="w-36 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="fk_name" />
-        <input v-model="newFkCol" class="w-32 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="column" />
-        <input v-model="newFkRefTable" class="w-36 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="ref_table" />
-        <input v-model="newFkRefCol" class="w-28 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="ref_col" />
+        <input v-model="newFkName" aria-label="Foreign key name" class="w-36 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="fk_name" />
+        <input v-model="newFkCol" aria-label="Source column" class="w-32 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="column" />
+        <input v-model="newFkRefTable" aria-label="Referenced table" class="w-36 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="ref_table" />
+        <input v-model="newFkRefCol" aria-label="Referenced column" class="w-28 rounded border dbn-input px-2 py-1 text-xs font-mono" placeholder="ref_col" />
         <div class="w-32"><AppSelect v-model="newFkOnDelete" :options="ON_DELETE_OPTIONS" /></div>
         <button type="button" class="px-2.5 py-1 rounded dbn-accent-btn inline-flex items-center gap-1" @click="addForeignKey">
           <Plus class="w-3 h-3" /> Add FK
@@ -352,7 +352,7 @@ function copyDdl() {
               <td class="px-3 py-1.5 text-right">
                 <button
                   type="button"
-                  class="p-1 dbn-muted hover:text-rose-400"
+                  class="p-1 dbn-muted hover:text-[var(--dbn-danger)]"
                   title="Drop Foreign Key"
                   @click="runAlter({ action: 'drop_fk', fkName: fk.name })"
                 >
@@ -387,7 +387,7 @@ function copyDdl() {
             <td class="px-3 py-1.5 text-right">
               <button
                 type="button"
-                class="p-1 dbn-muted hover:text-rose-400"
+                class="p-1 dbn-muted hover:text-[var(--dbn-danger)]"
                 title="Drop Trigger"
                 @click="runAlter({ action: 'drop_trigger', triggerName: trg.name })"
               >

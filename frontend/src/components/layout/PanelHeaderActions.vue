@@ -26,7 +26,7 @@ const emit = defineEmits<{
 <template>
   <template v-if="panelId === 'explorer'">
     <button type="button" aria-label="Import Excel" class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors" title="Import Excel" @click.stop="emit('import-excel')">
-      <FileSpreadsheet class="w-3.5 h-3.5 text-emerald-400" />
+      <FileSpreadsheet class="w-3.5 h-3.5 dbn-text-success" />
     </button>
     <button type="button" aria-label="Driver Manager" class="w-6 h-6 flex items-center justify-center rounded dbn-hover hover:text-[var(--dbn-text)] transition-colors" title="Driver Manager" @click.stop="emit('open-drivers')">
       <AppIcon name="drivers" size-class="w-3.5 h-3.5" />

@@ -122,11 +122,11 @@ defineExpose({ refresh });
       <!-- Header -->
       <div class="px-3 py-2 border-b dbn-border dbn-elevated flex items-center justify-between gap-2 flex-shrink-0">
         <div class="flex items-center gap-2 min-w-0">
-          <Loader2 v-if="runningCount > 0" class="w-3.5 h-3.5 text-sky-400 animate-spin flex-shrink-0" />
+          <Loader2 v-if="runningCount > 0" class="w-3.5 h-3.5 dbn-text-info animate-spin flex-shrink-0" />
           <span class="font-semibold truncate">Progress &amp; Activity</span>
           <span
             v-if="runningCount > 0"
-            class="px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-500 text-[10px] font-medium"
+            class="px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-500 text-[11px] font-medium"
           >
             {{ runningCount }} running
           </span>
@@ -135,7 +135,7 @@ defineExpose({ refresh });
         <div class="flex items-center gap-1 flex-shrink-0">
           <button
             type="button"
-            class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px] inline-flex items-center gap-1 hover:opacity-90"
+            class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[11px] inline-flex items-center gap-1 hover:opacity-90"
             title="Open Tools &amp; Tasks"
             @click="emit('open-tools')"
           >
@@ -184,18 +184,18 @@ defineExpose({ refresh });
                 <Loader2 v-if="job.status === 'running'" class="w-3.5 h-3.5 text-sky-500 animate-spin flex-shrink-0" />
                 <CheckCircle2 v-else-if="job.status === 'completed'" class="w-3.5 h-3.5 dbn-text-success flex-shrink-0" />
                 <XCircle v-else class="w-3.5 h-3.5 dbn-text-danger flex-shrink-0" />
-                <span class="px-1.5 py-0.5 rounded border dbn-border text-[9px] uppercase font-mono flex-shrink-0">
+                <span class="px-1.5 py-0.5 rounded border dbn-border text-[11px] uppercase font-mono flex-shrink-0">
                   {{ job.kind.replace("_", " ") }}
                 </span>
                 <span class="font-medium truncate">{{ job.title }}</span>
               </div>
 
               <div class="flex items-center gap-1.5 flex-shrink-0">
-                <span class="text-[10px] font-mono dbn-muted">{{ formatDuration(job.durationMs) }}</span>
+                <span class="text-[11px] font-mono dbn-muted">{{ formatDuration(job.durationMs) }}</span>
                 <button
                   v-if="job.status === 'running'"
                   type="button"
-                  class="px-1.5 py-0.5 rounded bg-rose-600/85 hover:bg-rose-500 text-white text-[10px] inline-flex items-center gap-1"
+                  class="px-1.5 py-0.5 rounded dbn-btn-danger text-[11px] inline-flex items-center gap-1"
                   @click.stop="cancelJob(job.id)"
                 >
                   <Square class="w-2.5 h-2.5 fill-current" />
@@ -203,9 +203,9 @@ defineExpose({ refresh });
               </div>
             </div>
 
-            <div class="w-full h-1.5 rounded-full bg-black/20 overflow-hidden">
+            <div class="w-full h-1.5 rounded-full dbn-track overflow-hidden">
               <div
-                class="h-full transition-all duration-200"
+                class="h-full transition-[width] duration-200"
                 :class="
                   job.status === 'failed' || job.status === 'cancelled'
                     ? 'bg-rose-500'
@@ -219,7 +219,7 @@ defineExpose({ refresh });
               />
             </div>
 
-            <div class="flex items-center justify-between text-[10px] dbn-muted gap-2">
+            <div class="flex items-center justify-between text-[11px] dbn-muted gap-2">
               <span class="truncate">{{ job.detail || job.status }}</span>
               <span v-if="job.totalRows > 0" class="font-mono flex-shrink-0">
                 {{ job.processedRows.toLocaleString() }} / {{ job.totalRows.toLocaleString() }}
@@ -228,9 +228,9 @@ defineExpose({ refresh });
           </div>
 
           <!-- Expanded Job Details + Create Task Action -->
-          <div v-if="expandedJobId === job.id" class="px-2.5 pb-2.5 pt-2 border-t dbn-border bg-black/5 space-y-2 text-[11px]">
+          <div v-if="expandedJobId === job.id" class="px-2.5 pb-2.5 pt-2 border-t dbn-border dbn-surface-subtle space-y-2 text-[11px]">
             <div class="break-words dbn-muted">{{ job.detail || job.status }}</div>
-            <div v-if="summarizeConfig(job.taskConfig).length > 0" class="grid grid-cols-2 gap-1 text-[10px]">
+            <div v-if="summarizeConfig(job.taskConfig).length > 0" class="grid grid-cols-2 gap-1 text-[11px]">
               <div v-for="item in summarizeConfig(job.taskConfig)" :key="item.label" class="truncate">
                 <span class="dbn-muted">{{ item.label }}:</span>
                 <span class="ml-1 font-mono">{{ item.value }}</span>

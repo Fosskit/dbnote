@@ -1,6 +1,6 @@
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { format as sqlFormat, type SqlLanguage } from "sql-formatter";
+import type { SqlLanguage } from "sql-formatter";
 import type { DriverKind } from "@/lib/api";
 
 export interface TextRange {
@@ -187,9 +187,10 @@ const FORMAT_DIALECT: Record<DriverKind, SqlLanguage> = {
   redis: "sql",
 };
 
-export function formatSqlClient(sql: string, driver: DriverKind = "sqlite"): string {
+export async function formatSqlClient(sql: string, driver: DriverKind = "sqlite"): Promise<string> {
   if (driver === "redis" || !sql.trim()) return sql;
   try {
+    const { format: sqlFormat } = await import("sql-formatter");
     return sqlFormat(sql, {
       language: FORMAT_DIALECT[driver] ?? "sql",
       keywordCase: "upper",

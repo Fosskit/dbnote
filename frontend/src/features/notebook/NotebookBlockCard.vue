@@ -237,7 +237,7 @@ if (props.block.snapshot) {
         />
         <span
           v-if="block.kind === 'sql' && blockConn?.environment === 'prod'"
-          class="px-1.5 py-0.5 rounded border dbn-badge-prod font-semibold text-[10px] uppercase"
+          class="px-1.5 py-0.5 rounded border dbn-badge-prod font-semibold text-[11px] uppercase"
         >
           PROD
         </span>
@@ -248,7 +248,7 @@ if (props.block.snapshot) {
           <button
             v-if="running"
             type="button"
-            class="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white inline-flex items-center gap-1"
+            class="px-2.5 py-1 rounded dbn-btn-danger inline-flex items-center gap-1"
             @click="cancelBlock()"
           >
             <Square class="w-3 h-3 fill-current" /> Cancel

@@ -213,12 +213,12 @@ watch(
       <div class="rounded-lg border dbn-border dbn-elevated p-2.5 space-y-2">
         <div class="flex items-center justify-between gap-2">
           <span class="font-semibold flex items-center gap-1.5">
-            <Database class="w-3.5 h-3.5 text-violet-400" />
+            <Database class="w-3.5 h-3.5 dbn-text-violet" />
             Databases
           </span>
           <div class="flex items-center gap-1">
-            <button type="button" class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px]" @click="selectAllDbs">All</button>
-            <button type="button" class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px]" @click="clearAllDbs">None</button>
+            <button type="button" class="min-h-6 px-2 py-0.5 rounded border dbn-border dbn-panel text-[11px]" @click="selectAllDbs">All</button>
+            <button type="button" class="min-h-6 px-2 py-0.5 rounded border dbn-border dbn-panel text-[11px]" @click="clearAllDbs">None</button>
           </div>
         </div>
         <input
@@ -243,7 +243,7 @@ watch(
             </div>
             <span
               v-if="isDbSelected(db)"
-              class="text-[10px] px-1.5 py-0.5 rounded bg-black/20 dbn-muted flex-shrink-0"
+              class="text-[11px] px-1.5 py-0.5 rounded dbn-track dbn-muted flex-shrink-0"
             >
               {{
                 cfg.databases.find((d) => d.database === db)?.allTables
@@ -259,18 +259,18 @@ watch(
       <div class="rounded-lg border dbn-border dbn-elevated p-2.5 space-y-2">
         <div class="flex items-center justify-between gap-2">
           <span class="font-semibold flex items-center gap-1.5 truncate">
-            <Table2 class="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+            <Table2 class="w-3.5 h-3.5 dbn-text-success flex-shrink-0" />
             <span class="truncate">{{ activeDb ? `Tables: ${activeDb}` : "Select a database" }}</span>
           </span>
-          <span class="text-[10px] dbn-muted flex-shrink-0">{{ selectionSummary }}</span>
+          <span class="text-[11px] dbn-muted flex-shrink-0">{{ selectionSummary }}</span>
         </div>
 
         <template v-if="activeDbTarget">
           <div class="flex items-center justify-between gap-2">
             <AppCheckbox v-model="activeDbTarget.allTables" label="Include all tables in this database" />
             <div v-if="!activeDbTarget.allTables" class="flex items-center gap-1">
-              <button type="button" class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px]" @click="selectAllTablesForActiveDb">All</button>
-              <button type="button" class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px]" @click="clearTablesForActiveDb">None</button>
+              <button type="button" class="min-h-6 px-2 py-0.5 rounded border dbn-border dbn-panel text-[11px]" @click="selectAllTablesForActiveDb">All</button>
+              <button type="button" class="min-h-6 px-2 py-0.5 rounded border dbn-border dbn-panel text-[11px]" @click="clearTablesForActiveDb">None</button>
             </div>
           </div>
 
@@ -304,7 +304,7 @@ watch(
       <!-- Output & Compression -->
       <div class="rounded-lg border dbn-border dbn-elevated p-3 space-y-2.5">
         <div class="font-semibold flex items-center gap-1.5">
-          <FolderArchive class="w-3.5 h-3.5 text-sky-400" />
+          <FolderArchive class="w-3.5 h-3.5 dbn-text-info" />
           Output &amp; Compression
         </div>
         <div>
@@ -327,7 +327,7 @@ watch(
       <!-- Objects & Structure -->
       <div class="rounded-lg border dbn-border dbn-elevated p-3 space-y-2">
         <div class="font-semibold flex items-center gap-1.5">
-          <Settings2 class="w-3.5 h-3.5 text-amber-400" />
+          <Settings2 class="w-3.5 h-3.5 dbn-text-warning" />
           Objects &amp; Structure
         </div>
         <div class="grid grid-cols-3 gap-2">
@@ -344,7 +344,7 @@ watch(
       <!-- SQL & Transaction Options -->
       <div class="rounded-lg border dbn-border dbn-elevated p-3 space-y-2.5">
         <div class="font-semibold flex items-center gap-1.5">
-          <ShieldCheck class="w-3.5 h-3.5 text-emerald-400" />
+          <ShieldCheck class="w-3.5 h-3.5 dbn-text-success" />
           SQL, Consistency &amp; INSERT Format
         </div>
         <div class="grid grid-cols-3 gap-2">

@@ -144,12 +144,12 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  document.addEventListener("mousedown", handleOutsideClick);
+  document.addEventListener("pointerdown", handleOutsideClick);
   document.addEventListener("keydown", handleKeydown);
 });
 
 onBeforeUnmount(() => {
-  document.removeEventListener("mousedown", handleOutsideClick);
+  document.removeEventListener("pointerdown", handleOutsideClick);
   document.removeEventListener("keydown", handleKeydown);
 });
 </script>

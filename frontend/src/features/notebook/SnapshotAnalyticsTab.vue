@@ -245,7 +245,7 @@ function exportCsv(cols: string[], rows: unknown[][], filename: string) {
 <template>
   <div class="flex flex-col h-full w-full overflow-hidden p-3 gap-3 text-xs">
     <div v-if="loading" class="p-6 text-center dbn-muted">Loading snapshot...</div>
-    <div v-else-if="loadError" class="p-6 text-center text-rose-400">{{ loadError }}</div>
+    <div v-else-if="loadError" class="p-6 text-center dbn-text-danger">{{ loadError }}</div>
     <div v-else-if="!snapshot" class="p-6 text-center dbn-muted">Snapshot not found.</div>
 
     <template v-else>
@@ -340,11 +340,12 @@ function exportCsv(cols: string[], rows: unknown[][], filename: string) {
             <input
               v-if="rule.op !== 'empty' && rule.op !== 'not_empty'"
               v-model="rule.value"
+              aria-label="Filter value"
               class="w-32 rounded border dbn-input px-2 py-1 text-xs"
               placeholder="Value..."
               @input="pageIndex = 0"
             />
-            <button type="button" class="p-1 dbn-muted hover:text-rose-400" @click="removeFilter(rule.id)">
+            <button type="button" aria-label="Remove filter" class="w-6 h-6 flex items-center justify-center dbn-muted hover:text-[var(--dbn-danger)]" @click="removeFilter(rule.id)">
               <Trash2 class="w-3 h-3" />
             </button>
           </div>

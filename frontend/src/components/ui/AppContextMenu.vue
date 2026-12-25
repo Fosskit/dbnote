@@ -82,13 +82,13 @@ function handleGlobalScroll() {
 }
 
 onMounted(() => {
-  window.addEventListener("mousedown", handleGlobalMouseDown, true);
+  window.addEventListener("pointerdown", handleGlobalMouseDown, true);
   window.addEventListener("keydown", handleGlobalKeyDown, true);
   window.addEventListener("scroll", handleGlobalScroll, true);
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("mousedown", handleGlobalMouseDown, true);
+  window.removeEventListener("pointerdown", handleGlobalMouseDown, true);
   window.removeEventListener("keydown", handleGlobalKeyDown, true);
   window.removeEventListener("scroll", handleGlobalScroll, true);
 });
@@ -112,7 +112,7 @@ onBeforeUnmount(() => {
           role="menuitem"
           :disabled="item.disabled"
           class="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left dbn-hover disabled:opacity-40"
-          :class="item.danger ? 'text-rose-400' : ''"
+          :class="item.danger ? 'dbn-text-danger' : ''"
           @click="
             emit('select', item.id);
             emit('close');
@@ -122,7 +122,7 @@ onBeforeUnmount(() => {
             <AppIcon v-if="item.icon" :name="item.icon" size-class="w-3.5 h-3.5 flex-shrink-0" />
             <span class="truncate">{{ item.label }}</span>
           </span>
-          <span v-if="item.shortcut" class="text-[10px] dbn-muted font-mono">{{ item.shortcut }}</span>
+          <span v-if="item.shortcut" class="text-[11px] dbn-muted font-mono">{{ item.shortcut }}</span>
         </button>
       </template>
     </div>

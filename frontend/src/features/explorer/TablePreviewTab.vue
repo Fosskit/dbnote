@@ -372,10 +372,10 @@ onMounted(() => {
       <div v-if="viewTab === 'data'" class="flex items-center gap-1.5">
         <span
           v-if="environment === 'prod'"
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[10px] uppercase tracking-wider"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[11px] uppercase tracking-wider"
           title="Editing PRODUCTION table — commits require confirmation"
         >
-          <AppIcon name="shield" size-class="w-3 h-3 text-rose-400" /> PROD
+          <AppIcon name="shield" size-class="w-3 h-3 dbn-text-danger" /> PROD
         </span>
         <button
           type="button"
@@ -403,7 +403,7 @@ onMounted(() => {
         </button>
         <button
           type="button"
-          class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1 disabled:opacity-40"
+          class="px-2.5 py-1 rounded dbn-btn-success inline-flex items-center gap-1 disabled:opacity-40"
           :disabled="pendingCount === 0 || saving"
           @click="commitAllChanges()"
         >
@@ -474,21 +474,21 @@ onMounted(() => {
 
     <!-- Data Grid -->
     <template v-if="viewTab === 'data'">
-      <div tabindex="0" class="flex-1 overflow-auto focus:outline-none" @keydown="handleGridKeydown">
+      <div tabindex="0" class="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]" @keydown="handleGridKeydown">
         <table v-if="rowsPage" class="w-full border-collapse">
           <thead class="sticky top-0 dbn-elevated border-b dbn-border z-10">
             <tr>
-              <th class="px-2.5 py-1.5 text-left dbn-muted border-r dbn-border w-12">#</th>
+              <th class="px-3 py-1.5 text-left dbn-muted border-r dbn-border w-12">#</th>
               <th
                 v-for="col in rowsPage.columns"
                 :key="col"
                 class="px-2.5 py-1 text-left border-r dbn-border whitespace-nowrap"
               >
                 <div class="flex items-center gap-1 font-medium">
-                  <KeyRound v-if="columnMetaByName[col]?.primaryKey" class="w-3 h-3 text-amber-400" />
+                  <KeyRound v-if="columnMetaByName[col]?.primaryKey" class="w-3 h-3 dbn-text-warning" />
                   <span>{{ col }}</span>
                 </div>
-                <div v-if="columnMetaByName[col]" class="text-[10px] font-mono dbn-muted">
+                <div v-if="columnMetaByName[col]" class="text-[11px] font-mono dbn-muted">
                   {{ columnMetaByName[col].dataType }}
                 </div>
               </th>
@@ -533,7 +533,7 @@ onMounted(() => {
                   cellDisplayValue(rIdx, cIdx, cell) === null || cellDisplayValue(rIdx, cIdx, cell) === undefined
                     ? 'dbn-muted italic'
                     : '',
-                  isCellEdited(rIdx, cIdx) ? 'bg-amber-500/20 text-amber-400' : '',
+                  isCellEdited(rIdx, cIdx) ? 'bg-amber-500/20 dbn-text-warning' : '',
                 ]"
                 @dblclick="startEditCell(rIdx, cIdx, cellDisplayValue(rIdx, cIdx, cell))"
               >

@@ -73,9 +73,9 @@ async function handleInstall(driverId: DriverKind) {
       <!-- Header -->
       <div class="flex items-center justify-between px-4 py-3 border-b dbn-border dbn-elevated">
         <div class="flex items-center gap-2">
-          <AppIcon name="drivers" size-class="w-4 h-4 text-sky-400" />
+          <AppIcon name="drivers" size-class="w-4 h-4 dbn-text-info" />
           <h2 class="text-sm font-semibold">Driver Manager</h2>
-          <span class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px] dbn-muted">
+          <span class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[11px] dbn-muted">
             {{ installedCount }} / {{ drivers.length }} ready
           </span>
         </div>
@@ -133,17 +133,17 @@ async function handleInstall(driverId: DriverKind) {
             <div class="min-w-0 space-y-0.5">
               <div class="font-medium flex items-center gap-2 flex-wrap">
                 <span class="text-xs font-semibold">{{ drv.name }}</span>
-                <span class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[10px] font-mono dbn-muted">
+                <span class="px-1.5 py-0.5 rounded border dbn-border dbn-panel text-[11px] font-mono dbn-muted">
                   {{ drv.packageName }}
                 </span>
-                <span v-if="drv.builtIn" class="px-1.5 py-0.5 rounded border dbn-border text-[10px] dbn-muted">
+                <span v-if="drv.builtIn" class="px-1.5 py-0.5 rounded border dbn-border text-[11px] dbn-muted">
                   Built-in
                 </span>
                 <span v-if="drv.version" class="text-[11px] font-mono dbn-text-success">
                   v{{ drv.version }}
                 </span>
               </div>
-              <div v-if="drv.downloadUrl" class="text-[10px] font-mono dbn-muted truncate max-w-md">
+              <div v-if="drv.downloadUrl" class="text-[11px] font-mono dbn-muted truncate max-w-md">
                 {{ drv.downloadUrl }}
               </div>
             </div>

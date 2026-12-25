@@ -168,11 +168,11 @@ function exportCsv() {
         <div class="flex items-center justify-between px-4 py-2 border-t dbn-border text-xs dbn-muted flex-shrink-0">
           <span>{{ snapshot.totalRows }} total rows</span>
           <div class="flex items-center gap-2">
-            <button type="button" class="p-1 rounded border dbn-border disabled:opacity-40" :disabled="pageIndex <= 0" @click="pageIndex--">
+            <button type="button" aria-label="Previous page" class="w-6 h-6 flex items-center justify-center rounded border dbn-border disabled:opacity-40" :disabled="pageIndex <= 0" @click="pageIndex--">
               <ChevronLeft class="w-3.5 h-3.5" />
             </button>
             <span>Page {{ pageIndex + 1 }} / {{ totalPages }}</span>
-            <button type="button" class="p-1 rounded border dbn-border disabled:opacity-40" :disabled="pageIndex + 1 >= totalPages" @click="pageIndex++">
+            <button type="button" aria-label="Next page" class="w-6 h-6 flex items-center justify-center rounded border dbn-border disabled:opacity-40" :disabled="pageIndex + 1 >= totalPages" @click="pageIndex++">
               <ChevronRight class="w-3.5 h-3.5" />
             </button>
           </div>

@@ -115,7 +115,7 @@ const groupedQueries = computed(() => {
     <div
       ref="listRef"
       tabindex="0"
-      class="flex-1 overflow-y-auto p-1.5 space-y-1 focus:outline-none"
+      class="flex-1 overflow-y-auto p-1.5 space-y-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
       @keydown="handleListKeydown($event, listRef)"
     >
       <div v-for="grp in groupedQueries" :key="grp.key" class="space-y-0.5">
@@ -132,11 +132,11 @@ const groupedQueries = computed(() => {
             <AppIcon
               :name="grp.isConnection ? 'server' : 'folder'"
               size-class="w-3.5 h-3.5 flex-shrink-0"
-              :class="grp.isConnection ? 'text-sky-400' : 'text-amber-400'"
+              :class="grp.isConnection ? 'dbn-text-info' : 'dbn-text-warning'"
             />
             <span class="truncate">{{ grp.label }}</span>
           </span>
-          <span class="text-[10px] dbn-muted px-1">{{ grp.items.length }}</span>
+          <span class="text-[11px] dbn-muted px-1">{{ grp.items.length }}</span>
         </div>
 
         <div v-if="expandedGroups[grp.key] ?? true" class="pl-4 space-y-0.5">
@@ -153,12 +153,12 @@ const groupedQueries = computed(() => {
             @contextmenu.prevent="openQueryMenu($event, q)"
           >
             <span class="flex items-center gap-1.5 min-w-0">
-              <AppIcon name="query" size-class="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
+              <AppIcon name="query" size-class="w-3.5 h-3.5 dbn-text-info flex-shrink-0" />
               <span class="truncate">{{ q.title }}</span>
             </span>
             <button
               type="button"
-              class="opacity-0 group-hover:opacity-100 dbn-muted hover:text-rose-400 p-0.5"
+              class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:text-[var(--dbn-danger)] w-6 h-6 flex items-center justify-center rounded"
               title="Delete query"
               @click.stop="emit('delete-query', q.id)"
             >

@@ -128,7 +128,7 @@ onBeforeUnmount(() => {
       v-if="open"
       class="fixed inset-0 bg-black/60 backdrop-blur-[1px] flex justify-center p-4"
       :class="[zIndexClass, alignTop ? 'items-start pt-16' : 'items-center']"
-      @mousedown.self="closeOnBackdrop && emit('close')"
+      @pointerdown.self="closeOnBackdrop && emit('close')"
     >
       <div
         ref="dialogRef"

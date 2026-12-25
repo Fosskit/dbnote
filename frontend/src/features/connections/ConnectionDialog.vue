@@ -533,7 +533,7 @@ async function handleSave() {
             class="px-3 py-1.5 rounded border dbn-border inline-flex items-center gap-1.5 disabled:opacity-50"
             @click="handleTestConnection"
           >
-            <PlugZap class="w-3.5 h-3.5 text-amber-400" />
+            <PlugZap class="w-3.5 h-3.5 dbn-text-warning" />
             {{ testing ? "Testing..." : "Test Connection" }}
           </button>
 

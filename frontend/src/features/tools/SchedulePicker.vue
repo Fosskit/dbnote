@@ -103,7 +103,7 @@ const summaryText = computed(() => {
           })
         "
       />
-      <span class="inline-flex items-center gap-1 text-[10px] dbn-muted">
+      <span class="inline-flex items-center gap-1 text-[11px] dbn-muted">
         <Clock class="w-3 h-3" /> {{ summaryText }}
       </span>
     </div>
@@ -173,7 +173,7 @@ const summaryText = computed(() => {
             v-for="d in 31"
             :key="d"
             type="button"
-            class="py-1 rounded border text-[10px] font-mono text-center transition-colors"
+            class="py-1 rounded border text-[11px] font-mono text-center transition-colors"
             :class="(cfg.daysOfMonth ?? []).includes(d) ? 'dbn-accent-active font-semibold' : 'dbn-border dbn-elevated hover:opacity-90'"
             @click="toggleMonthDay(d)"
           >
@@ -191,7 +191,7 @@ const summaryText = computed(() => {
           class="w-full px-2.5 py-1.5 rounded border dbn-border dbn-input font-mono text-xs"
           @input="patch({ cronExpression: ($event.target as HTMLInputElement).value })"
         />
-        <div class="text-[10px] dbn-muted">
+        <div class="text-[11px] dbn-muted">
           Format: <code>minute (0-59)</code> <code>hour (0-23)</code> <code>day (1-31)</code> <code>month (1-12)</code> <code>weekday (0-6, Sun=0)</code>
         </div>
       </div>

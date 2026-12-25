@@ -113,7 +113,7 @@ const {
         <div class="space-y-1.5">
           <div class="flex items-center justify-between gap-2">
             <div class="font-semibold uppercase tracking-wide dbn-muted text-[11px]">Icon Set</div>
-            <span class="text-[10px] dbn-muted">Lucide is bundled offline; alternate icon sets load on demand.</span>
+            <span class="text-[11px] dbn-muted">Lucide is bundled offline; alternate icon sets load on demand.</span>
           </div>
           <div class="space-y-2">
             <button

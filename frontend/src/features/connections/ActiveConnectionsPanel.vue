@@ -68,7 +68,7 @@ defineExpose({ refresh });
     <!-- Pool Guard Summary Bar -->
     <div class="px-2.5 py-1.5 border-b dbn-border dbn-elevated flex items-center justify-between gap-2 flex-shrink-0">
       <div class="flex items-center gap-2 min-w-0">
-        <AppIcon name="activity" size-class="w-3.5 h-3.5 text-emerald-400" />
+        <AppIcon name="activity" size-class="w-3.5 h-3.5 dbn-text-success" />
         <span class="font-medium truncate">
           {{ snapshot.sessions.length }} active session{{ snapshot.sessions.length === 1 ? "" : "s" }}
         </span>
@@ -86,26 +86,26 @@ defineExpose({ refresh });
       </button>
     </div>
 
-    <div v-if="errorMsg" class="px-2.5 py-1.5 text-rose-400 border-b dbn-border text-[11px]">
+    <div v-if="errorMsg" class="px-2.5 py-1.5 dbn-text-danger border-b dbn-border text-[11px]">
       {{ errorMsg }}
     </div>
 
     <div class="flex-1 overflow-auto p-2 space-y-2.5">
-      <!-- Per-connection concurrency cards -->
-      <div v-if="snapshot.connections.length > 0" class="flex flex-wrap gap-2">
+      <!-- Per-connection concurrency strip (flat, no nested card borders) -->
+      <div v-if="snapshot.connections.length > 0" class="flex flex-wrap items-center gap-x-4 gap-y-2 pb-2 border-b dbn-border">
         <div
           v-for="conn in snapshot.connections"
           :key="conn.connectionId"
-          class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md border dbn-border dbn-elevated"
+          class="flex items-center gap-2.5 py-0.5"
         >
-          <AppIcon name="server" size-class="w-3.5 h-3.5 text-sky-400" />
+          <AppIcon name="server" size-class="w-3.5 h-3.5 dbn-text-info" />
           <div class="min-w-0">
             <div class="font-medium truncate">{{ conn.connectionName }}</div>
             <div class="text-[11px] dbn-muted flex items-center gap-1.5">
               <span>{{ conn.driver }}</span>
               <span>·</span>
               <span>{{ conn.activeCount }} / {{ conn.maxConcurrent }} slots</span>
-              <span v-if="conn.inTransaction" class="text-amber-400 font-medium">· In Tx</span>
+              <span v-if="conn.inTransaction" class="dbn-text-warning font-medium">· In Tx</span>
             </div>
           </div>
           <button
@@ -120,7 +120,7 @@ defineExpose({ refresh });
       </div>
 
       <!-- Active Sessions Table -->
-      <div v-if="snapshot.sessions.length > 0" class="rounded border dbn-border overflow-hidden">
+      <div v-if="snapshot.sessions.length > 0" class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead class="dbn-elevated border-b dbn-border text-[11px] dbn-muted uppercase">
             <tr>
@@ -165,7 +165,7 @@ defineExpose({ refresh });
                 <button
                   v-if="sess.kind === 'operation' && sess.queryId"
                   type="button"
-                  class="px-2 py-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-[11px] inline-flex items-center gap-1"
+                  class="px-2 py-0.5 rounded dbn-btn-danger text-[11px] inline-flex items-center gap-1"
                   @click="cancelSession(sess)"
                 >
                   <Square class="w-2.5 h-2.5 fill-current" /> Cancel

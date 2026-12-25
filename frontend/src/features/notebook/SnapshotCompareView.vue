@@ -149,11 +149,11 @@ const visibleRows = computed(() => {
   <div class="flex flex-col gap-3 h-full overflow-hidden">
     <div class="grid grid-cols-12 gap-2.5 p-2.5 rounded-lg border dbn-border dbn-elevated flex-shrink-0">
       <div class="col-span-6 space-y-1">
-        <label class="text-[10px] dbn-muted uppercase">Compare With Snapshot</label>
+        <label class="text-[11px] dbn-muted uppercase">Compare With Snapshot</label>
         <AppSelect v-model="otherId" :options="otherOptions" placeholder="Select another snapshot..." />
       </div>
       <div class="col-span-4 space-y-1">
-        <label class="text-[10px] dbn-muted uppercase">Match Rows By</label>
+        <label class="text-[11px] dbn-muted uppercase">Match Rows By</label>
         <AppSelect v-model="keyColumn" :options="keyOptions" />
       </div>
       <div class="col-span-2 flex items-end justify-end">
@@ -227,7 +227,7 @@ const visibleRows = computed(() => {
             "
           >
             <td class="px-2.5 py-1 font-semibold whitespace-nowrap">{{ row.key }}</td>
-            <td class="px-2.5 py-1 uppercase text-[10px]">{{ row.status }}</td>
+            <td class="px-2.5 py-1 uppercase text-[11px]">{{ row.status }}</td>
             <td
               v-for="cell in row.cells"
               :key="cell.col"

@@ -276,7 +276,7 @@ defineExpose({ refresh: loadTree, toggleCreate, attachFolder });
         </div>
       </div>
 
-      <div v-if="errorMessage" class="text-[11px] text-rose-400">
+      <div v-if="errorMessage" class="text-[11px] dbn-text-danger">
         {{ errorMessage }}
       </div>
 
@@ -293,7 +293,7 @@ defineExpose({ refresh: loadTree, toggleCreate, attachFolder });
     <div
       ref="listRef"
       tabindex="0"
-      class="flex-1 overflow-y-auto p-1.5 space-y-0.5 focus:outline-none"
+      class="flex-1 overflow-y-auto p-1.5 space-y-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
       @keydown="handleListKeydown($event, listRef)"
     >
       <SqlFileTreeNode
