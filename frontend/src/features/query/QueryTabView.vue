@@ -169,7 +169,7 @@ function exportQueryResult(format: "csv" | "json") {
           @blur="emit('persistTitle')"
         />
         <div class="flex items-center gap-1.5">
-          <AppIcon name="server" size-class="w-3.5 h-3.5 text-sky-400" />
+          <AppIcon name="server" size-class="w-3.5 h-3.5 dbn-text-info" />
           <div class="w-40">
             <AppSelect
               :model-value="tab.connectionId"
@@ -180,7 +180,7 @@ function exportQueryResult(format: "csv" | "json") {
           </div>
         </div>
         <div class="flex items-center gap-1.5">
-          <AppIcon name="database" size-class="w-3.5 h-3.5 text-violet-400" />
+          <AppIcon name="database" size-class="w-3.5 h-3.5 dbn-text-violet" />
           <div class="w-40">
             <AppSelect
               :model-value="tab.database ?? ''"
@@ -202,10 +202,10 @@ function exportQueryResult(format: "csv" | "json") {
         </button>
         <span
           v-if="activeConnection?.environment === 'prod'"
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[10px] uppercase tracking-wider"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-badge-prod font-semibold text-[11px] uppercase tracking-wider"
           title="Connected to PRODUCTION server — write/destructive queries require confirmation"
         >
-          <AppIcon name="shield" size-class="w-3 h-3 text-rose-400" /> PRODUCTION
+          <AppIcon name="shield" size-class="w-3 h-3 dbn-text-danger" /> PRODUCTION
         </span>
       </div>
 
@@ -278,7 +278,7 @@ function exportQueryResult(format: "csv" | "json") {
         <template v-if="activeTx?.inTransaction">
           <button
             type="button"
-            class="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1"
+            class="px-2 py-1 rounded-md dbn-btn-success inline-flex items-center gap-1"
             @click="emit('commitTx')"
           >
             <Check class="w-3 h-3" /> Commit
@@ -302,7 +302,7 @@ function exportQueryResult(format: "csv" | "json") {
         <button
           v-if="tab.running"
           type="button"
-          class="px-3 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-medium inline-flex items-center gap-1"
+          class="px-3 py-1 rounded-md dbn-btn-danger font-medium inline-flex items-center gap-1"
           @click="emit('cancel')"
         >
           <Square class="w-3 h-3 fill-current" /> Cancel
@@ -318,10 +318,11 @@ function exportQueryResult(format: "csv" | "json") {
       </div>
     </div>
 
-    <div class="flex-1 overflow-auto flex flex-col">
+    <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
       <SqlCodeEditor
         ref="queryEditorRef"
         :key="tab.id"
+        class="flex-1 min-h-[160px]"
         :model-value="tab.sql ?? ''"
         :connection-id="tab.connectionId || activeConnectionId"
         :database="tab.database"
@@ -334,7 +335,7 @@ function exportQueryResult(format: "csv" | "json") {
         @blur="emit('persistTitle')"
       />
 
-      <div v-if="tab.error || tab.result" class="p-3 space-y-3">
+      <div v-if="tab.error || tab.result" class="flex-shrink-0 border-t dbn-border p-3 space-y-3 max-h-[55%] overflow-auto">
         <div v-if="tab.error" class="rounded-md border dbn-alert-error px-3 py-2 text-xs">
           {{ tab.error }}
         </div>
@@ -349,6 +350,7 @@ function exportQueryResult(format: "csv" | "json") {
                 <Search class="w-3 h-3 dbn-muted absolute left-2 top-1.5" />
                 <input
                   v-model="resultFilter"
+                  aria-label="Filter result rows"
                   class="w-full rounded border dbn-input pl-6 pr-2 py-0.5 text-[11px]"
                   placeholder="Filter result rows..."
                 />
@@ -381,7 +383,7 @@ function exportQueryResult(format: "csv" | "json") {
                   })
                 "
               >
-                <AppIcon name="database" size-class="w-3 h-3 text-sky-400" /> Export to Table
+                <AppIcon name="database" size-class="w-3 h-3 dbn-text-info" /> Export to Table
               </button>
             </div>
           </div>
