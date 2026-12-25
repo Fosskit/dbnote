@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { ArrowDown, ArrowUp, Camera, ChevronLeft, ChevronRight, Database, Maximize2, Play, Square, Trash2 } from "lucide-vue-next";
+import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import ProdConfirmDialog from "@/features/connections/ProdConfirmDialog.vue";
 import SqlCodeEditor from "@/features/editor/SqlCodeEditor.vue";
 import { classifySqlRiskClient } from "@/features/editor/sqlStatements";
+import { confirmAction } from "@/composables/useConfirm";
+import { isConnected } from "@/composables/useConnectionState";
 import {
   api,
   type ConnectionConfig,
@@ -87,6 +90,10 @@ async function runBlock(overrideSql?: string, confirmedAllowDestructive = false,
   if (running.value) return;
   if (!props.block.connectionId) {
     error.value = "Select a connection first.";
+    return;
+  }
+  if (!isConnected(props.block.connectionId)) {
+    error.value = `"${blockConn.value?.name || "Selected connection"}" is disconnected. Connect to it in the Connections panel first.`;
     return;
   }
   const sqlToRun = overrideSql ?? props.block.sql;
@@ -207,10 +214,64 @@ function openPopup() {
 if (props.block.snapshot) {
   void loadSnapshotSlice(0);
 }
+
+const blockMenu = reactive<{ open: boolean; x: number; y: number; items: ContextMenuItem[] }>({
+  open: false,
+  x: 0,
+  y: 0,
+  items: [],
+});
+
+function openBlockMenu(ev: MouseEvent) {
+  blockMenu.x = ev.clientX;
+  blockMenu.y = ev.clientY;
+  const items: ContextMenuItem[] = [];
+  if (props.block.kind === "sql") {
+    items.push(
+      { id: "run", label: "Run Block", icon: "play", disabled: running.value },
+      { id: "snapshot", label: "Save Snapshot", icon: "camera", disabled: !liveResult.value },
+      { id: "div-run", label: "", divider: true },
+    );
+  }
+  items.push(
+    { id: "move-up", label: "Move Up", disabled: props.index === 0 },
+    { id: "move-down", label: "Move Down", disabled: props.index >= props.totalBlocks - 1 },
+    { id: "div-copy", label: "", divider: true },
+    { id: "copy-content", label: props.block.kind === "sql" ? "Copy SQL" : "Copy Note", icon: "copy" },
+    { id: "div-del", label: "", divider: true },
+    { id: "delete", label: "Delete Block", icon: "trash", danger: true },
+  );
+  blockMenu.items = items;
+  blockMenu.open = true;
+}
+
+async function requestDeleteBlock() {
+  const ok = await confirmAction({
+    title: "Delete Block",
+    message: `Delete block "${props.block.title || `#${props.index + 1}`}"? This cannot be undone.`,
+    confirmLabel: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
+  emit("delete");
+}
+
+async function onSelectBlockMenu(id: string) {
+  if (id === "run") await runBlock();
+  else if (id === "snapshot") await saveSnapshot();
+  else if (id === "move-up") emit("move", -1);
+  else if (id === "move-down") emit("move", 1);
+  else if (id === "copy-content") {
+    const text = props.block.kind === "sql" ? props.block.sql : props.block.notes;
+    await navigator.clipboard?.writeText(text ?? "").catch(() => undefined);
+  } else if (id === "delete") {
+    await requestDeleteBlock();
+  }
+}
 </script>
 
 <template>
-  <div class="rounded-lg border dbn-border dbn-panel text-xs">
+  <div class="rounded-lg border dbn-border dbn-panel text-xs" @contextmenu.prevent.stop="openBlockMenu($event)">
     <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b dbn-border dbn-elevated rounded-t-lg">
       <div class="flex items-center gap-2 flex-1 min-w-0">
         <span class="font-mono px-1.5 py-0.5 rounded dbn-panel border dbn-border dbn-muted">#{{ index + 1 }}</span>
@@ -276,7 +337,7 @@ if (props.block.snapshot) {
         <button type="button" aria-label="Move block down" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-[var(--dbn-text)] disabled:opacity-30" :disabled="index >= totalBlocks - 1" @click="emit('move', 1)">
           <ArrowDown class="w-3.5 h-3.5" />
         </button>
-        <button type="button" aria-label="Delete block" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-red-400" @click="emit('delete')">
+        <button type="button" aria-label="Delete block" class="w-6 h-6 flex items-center justify-center rounded dbn-muted dbn-hover hover:text-red-400" @click="requestDeleteBlock">
           <Trash2 class="w-3.5 h-3.5" />
         </button>
       </div>
@@ -401,6 +462,15 @@ if (props.block.snapshot) {
           void runBlock(sql, allowDestr, true);
         }
       "
+    />
+
+    <AppContextMenu
+      :open="blockMenu.open"
+      :x="blockMenu.x"
+      :y="blockMenu.y"
+      :items="blockMenu.items"
+      @close="blockMenu.open = false"
+      @select="onSelectBlockMenu"
     />
   </div>
 </template>

@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight } from "lucide-vue-next";
 import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
 import { handleListKeydown } from "@/composables/useListKeyNav";
+import { confirmAction } from "@/composables/useConfirm";
 import { api, type SnapshotSummary } from "@/lib/api";
 
 const emit = defineEmits<{
@@ -21,8 +22,9 @@ const ctxMenu = reactive<{
   x: number;
   y: number;
   snapshot: SnapshotSummary | null;
+  groupName: string | null;
   items: ContextMenuItem[];
-}>({ open: false, x: 0, y: 0, snapshot: null, items: [] });
+}>({ open: false, x: 0, y: 0, snapshot: null, groupName: null, items: [] });
 
 async function loadSnapshots() {
   loading.value = true;
@@ -61,8 +63,36 @@ function formatTime(iso: string): string {
   return d.toLocaleString();
 }
 
+function openPanelMenu(ev: MouseEvent) {
+  ctxMenu.snapshot = null;
+  ctxMenu.groupName = null;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  ctxMenu.items = [
+    { id: "refresh", label: "Refresh Snapshots", icon: "refresh" },
+    { id: "div-panel", label: "", divider: true },
+    { id: "expand-all", label: "Expand All", icon: "notebook" },
+    { id: "collapse-all", label: "Collapse All", icon: "notebook" },
+  ];
+  ctxMenu.open = true;
+}
+
+function openGroupMenu(ev: MouseEvent, groupName: string) {
+  ctxMenu.snapshot = null;
+  ctxMenu.groupName = groupName;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  const isExpanded = expandedGroups[groupName] ?? true;
+  ctxMenu.items = [
+    { id: "toggle-group", label: isExpanded ? "Collapse Group" : "Expand Group", icon: "notebook" },
+    { id: "refresh", label: "Refresh Snapshots", icon: "refresh" },
+  ];
+  ctxMenu.open = true;
+}
+
 function openMenu(ev: MouseEvent, s: SnapshotSummary) {
   ctxMenu.snapshot = s;
+  ctxMenu.groupName = null;
   ctxMenu.x = ev.clientX;
   ctxMenu.y = ev.clientY;
   ctxMenu.items = [
@@ -70,6 +100,8 @@ function openMenu(ev: MouseEvent, s: SnapshotSummary) {
     { id: "open-group", label: "Group & Aggregate", icon: "columns" },
     { id: "open-chart", label: "Open Charts", icon: "activity" },
     { id: "open-compare", label: "Compare With Another...", icon: "filter" },
+    { id: "div-copy", label: "", divider: true },
+    { id: "copy-sql", label: "Copy SQL", icon: "copy" },
     { id: "div", label: "", divider: true },
     { id: "delete", label: "Delete Snapshot", icon: "trash", danger: true },
   ];
@@ -77,19 +109,42 @@ function openMenu(ev: MouseEvent, s: SnapshotSummary) {
 }
 
 async function onSelectContext(id: string) {
+  if (id === "refresh") {
+    await loadSnapshots();
+    return;
+  }
+  if (id === "expand-all") {
+    for (const g of grouped.value) expandedGroups[g.name] = true;
+    return;
+  }
+  if (id === "collapse-all") {
+    for (const g of grouped.value) expandedGroups[g.name] = false;
+    return;
+  }
+  if (id === "toggle-group" && ctxMenu.groupName) {
+    expandedGroups[ctxMenu.groupName] = !(expandedGroups[ctxMenu.groupName] ?? true);
+    return;
+  }
   const s = ctxMenu.snapshot;
   if (!s) return;
   if (id === "open-data") emit("open-snapshot", { snapshot: s, tab: "data" });
   else if (id === "open-group") emit("open-snapshot", { snapshot: s, tab: "group" });
   else if (id === "open-chart") emit("open-snapshot", { snapshot: s, tab: "chart" });
   else if (id === "open-compare") emit("open-snapshot", { snapshot: s, tab: "compare" });
-  else if (id === "delete") {
-    await api.deleteSnapshot(s.id);
-    await loadSnapshots();
-  }
+  else if (id === "copy-sql") await navigator.clipboard?.writeText(s.sql).catch(() => undefined);
+  else if (id === "delete") await deleteSnap(s.id);
 }
 
 async function deleteSnap(id: string) {
+  const s = snapshots.value.find((item) => item.id === id);
+  const label = s ? `${s.pageTitle} · ${s.blockTitle}` : id;
+  const ok = await confirmAction({
+    title: "Delete Snapshot",
+    message: `Delete snapshot "${label}"? This cannot be undone.`,
+    confirmLabel: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
   await api.deleteSnapshot(id);
   await loadSnapshots();
 }
@@ -119,6 +174,7 @@ defineExpose({ refresh: loadSnapshots });
       tabindex="0"
       class="flex-1 overflow-y-auto p-1.5 space-y-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
       @keydown="handleListKeydown($event, listRef)"
+      @contextmenu.prevent="openPanelMenu($event)"
     >
       <div v-if="loading && snapshots.length === 0" class="dbn-muted p-3 text-center">
         Loading snapshots...
@@ -130,6 +186,7 @@ defineExpose({ refresh: loadSnapshots });
           tabindex="-1"
           class="flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
           @click="expandedGroups[grp.name] = !(expandedGroups[grp.name] ?? true)"
+          @contextmenu.prevent.stop="openGroupMenu($event, grp.name)"
         >
           <span class="flex items-center gap-1.5 font-medium truncate">
             <ChevronDown v-if="expandedGroups[grp.name] ?? true" class="w-3.5 h-3.5 dbn-muted" />
@@ -148,7 +205,7 @@ defineExpose({ refresh: loadSnapshots });
             tabindex="-1"
             class="group flex items-start justify-between gap-1.5 px-2 py-1.5 rounded border border-transparent hover:opacity-90 cursor-pointer"
             @click="emit('open-snapshot', { snapshot: s, tab: 'data' })"
-            @contextmenu.prevent="openMenu($event, s)"
+            @contextmenu.prevent.stop="openMenu($event, s)"
           >
             <div class="flex items-start gap-1.5 min-w-0">
               <AppIcon name="camera" size-class="w-3.5 h-3.5 dbn-text-success flex-shrink-0 mt-0.5" />

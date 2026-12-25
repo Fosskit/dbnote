@@ -7,7 +7,9 @@ import {
   CalendarClock,
   Camera,
   Columns3,
+  Copy,
   Database,
+  Download,
   FileCode2,
   FileText,
   Filter,
@@ -65,7 +67,9 @@ export type AppIconName =
   | "unlink"
   | "activity"
   | "camera"
-  | "jobs";
+  | "jobs"
+  | "copy"
+  | "download";
 
 const props = withDefaults(
   defineProps<{
@@ -113,6 +117,8 @@ const ICON_MAP: Record<IconThemeId, Record<AppIconName, string>> = {
     activity: "lucide:activity",
     camera: "lucide:camera",
     jobs: "lucide:list-checks",
+    copy: "lucide:copy",
+    download: "lucide:download",
   },
   mdi: {
     database: "mdi:database",
@@ -145,6 +151,8 @@ const ICON_MAP: Record<IconThemeId, Record<AppIconName, string>> = {
     activity: "mdi:pulse",
     camera: "mdi:camera-outline",
     jobs: "mdi:progress-clock",
+    copy: "mdi:content-copy",
+    download: "mdi:download",
   },
   heroicons: {
     database: "heroicons:circle-stack",
@@ -177,6 +185,8 @@ const ICON_MAP: Record<IconThemeId, Record<AppIconName, string>> = {
     activity: "heroicons:signal",
     camera: "heroicons:camera",
     jobs: "heroicons:queue-list",
+    copy: "heroicons:document-duplicate",
+    download: "heroicons:arrow-down-tray",
   },
   "fa6-solid": {
     database: "fa6-solid:database",
@@ -209,6 +219,8 @@ const ICON_MAP: Record<IconThemeId, Record<AppIconName, string>> = {
     activity: "fa6-solid:wave-square",
     camera: "fa6-solid:camera",
     jobs: "fa6-solid:list-check",
+    copy: "fa6-solid:copy",
+    download: "fa6-solid:download",
   },
   solar: {
     database: "solar:database-bold-duotone",
@@ -241,6 +253,8 @@ const ICON_MAP: Record<IconThemeId, Record<AppIconName, string>> = {
     activity: "solar:pulse-2-bold-duotone",
     camera: "solar:camera-bold-duotone",
     jobs: "solar:checklist-minimalistic-bold-duotone",
+    copy: "solar:copy-bold",
+    download: "solar:download-minimalistic-bold",
   },
 };
 
@@ -275,6 +289,8 @@ const LUCIDE_COMPONENTS: Record<AppIconName, Component> = {
   activity: Activity,
   camera: Camera,
   jobs: ListChecks,
+  copy: Copy,
+  download: Download,
 };
 
 const resolvedIcon = computed(() => ICON_MAP[activeSet.value]?.[props.name] ?? ICON_MAP.lucide[props.name]);

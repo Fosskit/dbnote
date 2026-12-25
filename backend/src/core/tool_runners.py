@@ -26,6 +26,7 @@ from models import (
     ExportToolRequest,
     MultiTransferRequest,
     SavedTask,
+    SqlImportRequest,
     TaskList,
     ToolRunResult,
 )
@@ -734,6 +735,251 @@ async def run_dump_tool(
     )
 
 
+_BLOCK_COMMENT_RE = re.compile(r"/\*(?!\!).*?\*/", re.DOTALL)
+_SQL_TOKEN_RE = re.compile(r"['\"`#/;]|--")
+
+
+def _has_executable_sql(stmt: str) -> bool:
+    return bool(_BLOCK_COMMENT_RE.sub("", stmt).strip())
+
+
+def _iter_sql_statements(lines: Any):
+    """Yield SQL statements from a line iterator, respecting quotes, comments, and DELIMITER."""
+    delimiter = ";"
+    buf: list[str] = []
+    in_single = False
+    in_double = False
+    in_backtick = False
+    in_block_comment = False
+
+    for raw_line in lines:
+        line = raw_line.lstrip("\ufeff") if not buf and not in_block_comment and not in_single and not in_double and not in_backtick else raw_line
+        if not in_single and not in_double and not in_backtick and not in_block_comment:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped[:10].upper() == "DELIMITER " and not "".join(buf).strip():
+                buf.clear()
+                next_delim = stripped[10:].strip()
+                if next_delim:
+                    delimiter = next_delim
+                continue
+
+        i = 0
+        n = len(line)
+        while i < n:
+            if not in_single and not in_double and not in_backtick and not in_block_comment and delimiter == ";":
+                m = _SQL_TOKEN_RE.search(line, i)
+                if m is None:
+                    buf.append(line[i:])
+                    break
+                if m.start() > i:
+                    buf.append(line[i:m.start()])
+                    i = m.start()
+
+            ch = line[i]
+            nxt = line[i + 1] if i + 1 < n else ""
+
+            if in_block_comment:
+                if ch == "*" and nxt == "/":
+                    in_block_comment = False
+                    buf.append("*/")
+                    i += 2
+                    continue
+                buf.append(ch)
+                i += 1
+                continue
+
+            if in_single:
+                buf.append(ch)
+                if ch == "\\" and i + 1 < n:
+                    buf.append(nxt)
+                    i += 2
+                    continue
+                if ch == "'":
+                    if nxt == "'":
+                        buf.append(nxt)
+                        i += 2
+                        continue
+                    in_single = False
+                i += 1
+                continue
+
+            if in_double:
+                buf.append(ch)
+                if ch == "\\" and i + 1 < n:
+                    buf.append(nxt)
+                    i += 2
+                    continue
+                if ch == '"':
+                    if nxt == '"':
+                        buf.append(nxt)
+                        i += 2
+                        continue
+                    in_double = False
+                i += 1
+                continue
+
+            if in_backtick:
+                buf.append(ch)
+                if ch == "`":
+                    if nxt == "`":
+                        buf.append(nxt)
+                        i += 2
+                        continue
+                    in_backtick = False
+                i += 1
+                continue
+
+            if ch == "'":
+                in_single = True
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == '"':
+                in_double = True
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "`":
+                in_backtick = True
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "#" or (ch == "-" and nxt == "-" and (i + 2 >= n or line[i + 2] in (" ", "\t", "\r", "\n"))):
+                buf.append("\n")
+                break
+            if ch == "/" and nxt == "*":
+                in_block_comment = True
+                buf.append("/*")
+                i += 2
+                continue
+
+            if line.startswith(delimiter, i):
+                stmt = "".join(buf).strip()
+                buf.clear()
+                if stmt and _has_executable_sql(stmt):
+                    yield stmt
+                i += len(delimiter)
+                continue
+
+            buf.append(ch)
+            i += 1
+
+    tail = "".join(buf).strip()
+    if tail and _has_executable_sql(tail):
+        yield tail
+
+
+def _iter_sql_file_lines(path: Path):
+    suffix = path.suffix.lower()
+    if suffix == ".gz":
+        with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                yield line
+        return
+    if suffix == ".zip":
+        with zipfile.ZipFile(path, "r") as zf:
+            members = sorted(n for n in zf.namelist() if n.lower().endswith(".sql"))
+            if not members:
+                raise ValueError(f"No .sql files found inside archive: {path.name}")
+            for member in members:
+                with zf.open(member, "r") as raw:
+                    for raw_line in raw:
+                        yield raw_line.decode("utf-8", errors="replace")
+        return
+    with path.open("rt", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            yield line
+
+
+async def run_sql_import(
+    req: SqlImportRequest,
+    get_conn: Callable[[str], ConnectionConfig],
+    job_manager: JobManager,
+    job_id: str | None = None,
+) -> ToolRunResult:
+    file_path = req.file_path.strip()
+    if not file_path:
+        raise ValueError("SQL import requires a file path.")
+    src = Path(file_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"SQL file not found: {file_path}")
+
+    conn = get_conn(req.connection_id)
+    if conn.environment == "prod" and not req.allow_destructive:
+        raise PermissionError(
+            f"Target connection '{conn.name}' is Production. Confirm execution first."
+        )
+
+    eff_conn = conn.model_copy(update={"database": req.database}) if req.database else conn
+    owns_job = job_id is None
+    if job_id is None:
+        job = job_manager.create_job(
+            "sql_import",
+            f"Import SQL {src.name} -> {conn.name}",
+            detail="Reading SQL file...",
+            task_kind="import",
+            task_config={
+                "importMode": "sql",
+                "targetConnectionId": req.connection_id,
+                "targetDatabase": req.database,
+                "filePath": file_path,
+                "disableForeignKeys": req.disable_foreign_keys,
+                "continueOnError": req.continue_on_error,
+            },
+        )
+        job_id = job.id
+
+    async def _run_all(drv: Any) -> tuple[int, int]:
+        stmts = _iter_sql_statements(_iter_sql_file_lines(src))
+        if hasattr(drv, "execute_script_stream"):
+            return await drv.execute_script_stream(
+                stmts,
+                disable_foreign_keys=req.disable_foreign_keys,
+                continue_on_error=req.continue_on_error,
+                is_cancelled=lambda: job_manager.is_cancelled(job_id),
+                on_progress=lambda n: job_manager.update_job(
+                    job_id,
+                    processed_rows=n,
+                    detail=f"Executed {n} statement(s)...",
+                ),
+            )
+        executed = 0
+        errors = 0
+        for idx, stmt in enumerate(stmts, start=1):
+            if job_manager.is_cancelled(job_id):
+                raise RuntimeError("Cancelled by user.")
+            try:
+                await drv.execute(stmt)
+                executed += 1
+            except Exception as exc:
+                if req.continue_on_error:
+                    errors += 1
+                else:
+                    raise RuntimeError(f"Statement #{idx} failed: {exc}") from exc
+            if idx % 25 == 0:
+                job_manager.update_job(
+                    job_id,
+                    processed_rows=executed,
+                    detail=f"Executed {executed} statement(s)...",
+                )
+        return executed, errors
+
+    try:
+        executed, errors = await with_driver(eff_conn, _run_all, operation="sql_import")
+        msg = f"Executed {executed} SQL statement(s) from {src.name}"
+        if errors:
+            msg += f" ({errors} error(s) skipped)"
+        if owns_job:
+            job_manager.complete_job(job_id, detail=msg, processed_rows=executed)
+        return ToolRunResult(job_id=job_id, status="completed", message=msg, rows_processed=executed)
+    except Exception as exc:
+        if owns_job:
+            job_manager.fail_job(job_id, str(exc))
+        raise
+
+
 async def run_saved_import_config(
     config: dict[str, Any],
     get_conn: Callable[[str], ConnectionConfig],
@@ -745,6 +991,17 @@ async def run_saved_import_config(
         raise ValueError("Import task requires a filePath.")
     target_conn_id = str(config.get("targetConnectionId") or config.get("connectionId") or "")
     target_db = config.get("targetDatabase") or config.get("database")
+    if config.get("importMode") == "sql" or file_path.lower().endswith((".sql", ".gz", ".zip")):
+        req = SqlImportRequest(
+            connection_id=target_conn_id,
+            database=str(target_db) if target_db else None,
+            file_path=file_path,
+            continue_on_error=bool(config.get("continueOnError", False)),
+            disable_foreign_keys=bool(config.get("disableForeignKeys", True)),
+            allow_destructive=bool(config.get("allowDestructive", False)),
+            mode=config.get("mode") or "background",
+        )
+        return await run_sql_import(req, get_conn, job_manager, job_id=job_id)
     target_table = str(config.get("targetTable") or config.get("tableName") or "").strip()
     strategy = str(config.get("strategy") or "create")
     sheet_name = config.get("sheetName")

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { ArrowLeftRight, GripVertical, X } from "lucide-vue-next";
+import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon, { type AppIconName } from "@/components/ui/AppIcon.vue";
 import type { DockZone, PanelId, PanelPlacement } from "@/composables/useWorkspaceLayout";
 
@@ -19,6 +20,7 @@ const props = defineProps<{
   size: number;
   draggingPanelId: string | null;
   orientation?: "vertical" | "horizontal";
+  panelQuickActions?: Partial<Record<PanelId, ContextMenuItem[]>>;
 }>();
 
 const emit = defineEmits<{
@@ -27,8 +29,68 @@ const emit = defineEmits<{
   (e: "drop-zone", zone: DockZone): void;
   (e: "close-panel", id: PanelPlacement["id"]): void;
   (e: "cycle-zone", id: PanelPlacement["id"]): void;
+  (e: "move-to-zone", payload: { id: PanelPlacement["id"]; zone: DockZone }): void;
+  (e: "header-action", payload: { panelId: PanelPlacement["id"]; actionId: string }): void;
   (e: "resize", nextSize: number): void;
 }>();
+
+const DOCK_ZONES: { id: DockZone; label: string }[] = [
+  { id: "left", label: "Left" },
+  { id: "inner-left", label: "Inner Left" },
+  { id: "inner-right", label: "Inner Right" },
+  { id: "right", label: "Right" },
+  { id: "inner-bottom", label: "Inner Bottom" },
+  { id: "bottom", label: "Bottom" },
+];
+
+const headerMenu = reactive<{
+  open: boolean;
+  x: number;
+  y: number;
+  panel: PanelPlacement | null;
+  items: ContextMenuItem[];
+}>({ open: false, x: 0, y: 0, panel: null, items: [] });
+
+function openHeaderMenu(ev: MouseEvent, panel: PanelPlacement) {
+  headerMenu.panel = panel;
+  headerMenu.x = ev.clientX;
+  headerMenu.y = ev.clientY;
+  const quick = props.panelQuickActions?.[panel.id] ?? [];
+  const items: ContextMenuItem[] = [];
+  if (quick.length > 0) {
+    items.push(...quick, { id: "div-quick", label: "", divider: true });
+  }
+  items.push(
+    {
+      id: "move-to-zone",
+      label: "Move to Dock Zone",
+      icon: "columns",
+      children: DOCK_ZONES.map((z) => ({
+        id: `zone:${z.id}`,
+        label: z.label,
+        checked: panel.zone === z.id,
+      })),
+    },
+    { id: "div-hide", label: "", divider: true },
+    { id: "hide-panel", label: "Hide Panel", icon: "trash", danger: true },
+  );
+  headerMenu.items = items;
+  headerMenu.open = true;
+}
+
+function onSelectHeaderMenu(actionId: string) {
+  const panel = headerMenu.panel;
+  if (!panel) return;
+  if (actionId === "hide-panel") {
+    emit("close-panel", panel.id);
+    return;
+  }
+  if (actionId.startsWith("zone:")) {
+    emit("move-to-zone", { id: panel.id, zone: actionId.slice(5) as DockZone });
+    return;
+  }
+  emit("header-action", { panelId: panel.id, actionId });
+}
 
 const hostRef = ref<HTMLElement | null>(null);
 const isHorizontal = computed(() => props.orientation === "horizontal");
@@ -187,6 +249,7 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
         <!-- Draggable Panel Header -->
         <div
           class="h-8 px-2 border-b dbn-border dbn-elevated flex items-center justify-between text-[11px] font-semibold capitalize tracking-wide dbn-muted select-none flex-shrink-0"
+          @contextmenu.prevent.stop="openHeaderMenu($event, panel)"
         >
           <span
             draggable="true"
@@ -248,6 +311,15 @@ function onDragStart(event: DragEvent, id: PanelPlacement["id"]) {
       :class="handlePositionClass"
       title="Drag to resize zone"
       @pointerdown="startResize"
+    />
+
+    <AppContextMenu
+      :open="headerMenu.open"
+      :x="headerMenu.x"
+      :y="headerMenu.y"
+      :items="headerMenu.items"
+      @close="headerMenu.open = false"
+      @select="onSelectHeaderMenu"
     />
   </div>
 </template>
