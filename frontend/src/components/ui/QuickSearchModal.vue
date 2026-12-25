@@ -106,10 +106,17 @@ watch(
     void preloadModeData(mode);
     void nextTick(() => {
       if (resultsContainerRef.value) resultsContainerRef.value.scrollTop = 0;
-      inputRef.value?.focus();
-      inputRef.value?.select();
+      const focusInput = () => {
+        inputRef.value?.focus();
+        inputRef.value?.select();
+      };
+      focusInput();
+      if (document.activeElement !== inputRef.value) {
+        requestAnimationFrame(focusInput);
+      }
     });
   },
+  { immediate: true },
 );
 
 watch(
@@ -354,6 +361,7 @@ const MODE_TABS: Array<{ id: QuickSearchMode; label: string; shortcut: string }>
         <input
           ref="inputRef"
           v-model="queryText"
+          data-autofocus
           aria-label="Search query"
           class="w-full bg-transparent pl-9 pr-3 py-2.5 text-sm focus:ring-1 focus:ring-inset focus:ring-[var(--dbn-accent)]"
           :placeholder="

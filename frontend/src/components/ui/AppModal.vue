@@ -91,11 +91,16 @@ watch(
       previousFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       attachListeners();
       await nextTick();
-      const focusables = getFocusableElements();
-      if (focusables.length > 0) {
-        focusables[0].focus();
+      const autoTarget = dialogRef.value?.querySelector<HTMLElement>("[autofocus], [data-autofocus]");
+      if (autoTarget && (autoTarget.offsetParent !== null || autoTarget === document.activeElement)) {
+        autoTarget.focus();
       } else {
-        dialogRef.value?.focus();
+        const focusables = getFocusableElements();
+        if (focusables.length > 0) {
+          focusables[0].focus();
+        } else {
+          dialogRef.value?.focus();
+        }
       }
     } else if (!isOpen && wasOpen) {
       detachListeners();
