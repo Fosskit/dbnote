@@ -11,9 +11,11 @@ import {
   Trash2,
   X,
 } from "lucide-vue-next";
+import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
 import ProdConfirmDialog from "@/features/connections/ProdConfirmDialog.vue";
 import { api, type TableColumnInfo, type TableRowsPage, type TableRowUpdate } from "@/lib/api";
+import { formatCellText, formatRowAsCsv, formatRowAsJson, formatRowAsSqlInsert, sqlLiteral } from "@/lib/rowCopyUtils";
 import TableDetailsTab from "@/features/explorer/TableDetailsTab.vue";
 
 const props = defineProps<{
@@ -185,14 +187,12 @@ function startEditCell(rowIdx: number, colIdx: number, currentVal: unknown) {
   editingValue.value = currentVal === null || currentVal === undefined ? "" : String(currentVal);
 }
 
-async function commitCellEdit() {
-  if (!editingCell.value || !rowsPage.value) return;
-  const { rowIdx, colIdx } = editingCell.value;
+async function applyCellValue(rowIdx: number, colIdx: number, nextVal: unknown) {
+  if (!rowsPage.value) return;
   const original = rowsPage.value.rows[rowIdx]?.[colIdx];
-  const nextVal: unknown = editingValue.value === "" && original === null ? null : editingValue.value;
-  editingCell.value = null;
-
-  if (String(original ?? "") === String(nextVal ?? "")) return;
+  if (original === nextVal || (original !== null && nextVal !== null && String(original) === String(nextVal))) {
+    return;
+  }
 
   if (txMode.value === "auto") {
     if (props.environment === "prod") {
@@ -222,6 +222,141 @@ async function commitCellEdit() {
     }
   } else {
     stagedEdits[`${rowIdx}:${colIdx}`] = nextVal;
+  }
+}
+
+async function commitCellEdit() {
+  if (!editingCell.value || !rowsPage.value) return;
+  const { rowIdx, colIdx } = editingCell.value;
+  const original = rowsPage.value.rows[rowIdx]?.[colIdx];
+  const nextVal: unknown = editingValue.value === "" && original === null ? null : editingValue.value;
+  editingCell.value = null;
+  await applyCellValue(rowIdx, colIdx, nextVal);
+}
+
+const gridMenu = reactive<{
+  open: boolean;
+  x: number;
+  y: number;
+  colName: string | null;
+  rowIdx: number | null;
+  colIdx: number | null;
+  cellValue: unknown;
+  items: ContextMenuItem[];
+}>({ open: false, x: 0, y: 0, colName: null, rowIdx: null, colIdx: null, cellValue: null, items: [] });
+
+function openHeaderMenu(ev: MouseEvent, colName: string) {
+  gridMenu.colName = colName;
+  gridMenu.rowIdx = null;
+  gridMenu.colIdx = null;
+  gridMenu.cellValue = null;
+  gridMenu.x = ev.clientX;
+  gridMenu.y = ev.clientY;
+  gridMenu.items = [
+    { id: "sort-asc", label: "Sort Ascending", icon: "filter" },
+    { id: "sort-desc", label: "Sort Descending", icon: "filter" },
+    { id: "clear-sort", label: "Clear Sort", disabled: !orderBy.value },
+    { id: "div-col", label: "", divider: true },
+    { id: "copy-col", label: "Copy Column Name", icon: "copy" },
+  ];
+  gridMenu.open = true;
+}
+
+function openCellMenu(ev: MouseEvent, rIdx: number, cIdx: number, cell: unknown) {
+  selectedRowIndex.value = rIdx;
+  const colName = rowsPage.value?.columns[cIdx] ?? "";
+  const displayed = cellDisplayValue(rIdx, cIdx, cell);
+  gridMenu.colName = colName;
+  gridMenu.rowIdx = rIdx;
+  gridMenu.colIdx = cIdx;
+  gridMenu.cellValue = displayed;
+  gridMenu.x = ev.clientX;
+  gridMenu.y = ev.clientY;
+  const isDeleted = deletedRowIndices.value.has(rIdx);
+  gridMenu.items = [
+    { id: "edit-cell", label: "Edit Cell", icon: "edit" },
+    { id: "set-null", label: "Set Cell to NULL", disabled: displayed === null || displayed === undefined },
+    { id: "div-copy", label: "", divider: true },
+    { id: "copy-cell", label: "Copy Cell Value", icon: "copy" },
+    { id: "copy-row-json", label: "Copy Row as JSON", icon: "copy" },
+    { id: "copy-row-csv", label: "Copy Row as CSV", icon: "copy" },
+    { id: "copy-row-sql", label: "Copy Row as SQL INSERT", icon: "copy" },
+    { id: "div-flt", label: "", divider: true },
+    { id: "filter-val", label: "Filter by This Value", icon: "filter" },
+    { id: "clear-filter", label: "Clear Filter", disabled: !whereClause.value },
+    { id: "div-row", label: "", divider: true },
+    { id: "add-row", label: "Add New Row", icon: "plus" },
+    { id: "toggle-delete", label: isDeleted ? "Undo Row Deletion" : "Mark Row for Deletion", icon: "trash", danger: !isDeleted },
+    { id: "refresh", label: "Refresh Table Data", icon: "refresh" },
+  ];
+  gridMenu.open = true;
+}
+
+function openGridPanelMenu(ev: MouseEvent) {
+  gridMenu.colName = null;
+  gridMenu.rowIdx = null;
+  gridMenu.colIdx = null;
+  gridMenu.cellValue = null;
+  gridMenu.x = ev.clientX;
+  gridMenu.y = ev.clientY;
+  gridMenu.items = [
+    { id: "add-row", label: "Add New Row", icon: "plus" },
+    { id: "refresh", label: "Refresh Table Data", icon: "refresh" },
+    { id: "clear-filter", label: "Clear Filter", disabled: !whereClause.value },
+  ];
+  gridMenu.open = true;
+}
+
+async function onSelectGridMenu(id: string) {
+  const cols = rowsPage.value?.columns ?? [];
+  const rIdx = gridMenu.rowIdx;
+  const cIdx = gridMenu.colIdx;
+  const row = rIdx !== null ? rowsPage.value?.rows[rIdx] : undefined;
+
+  if (id === "sort-asc" && gridMenu.colName) {
+    orderBy.value = `${gridMenu.colName} ASC`;
+    pageIndex.value = 0;
+    await loadData();
+  } else if (id === "sort-desc" && gridMenu.colName) {
+    orderBy.value = `${gridMenu.colName} DESC`;
+    pageIndex.value = 0;
+    await loadData();
+  } else if (id === "clear-sort") {
+    orderBy.value = "";
+    pageIndex.value = 0;
+    await loadData();
+  } else if (id === "copy-col" && gridMenu.colName) {
+    await navigator.clipboard?.writeText(gridMenu.colName).catch(() => undefined);
+  } else if (id === "edit-cell" && rIdx !== null && cIdx !== null) {
+    startEditCell(rIdx, cIdx, gridMenu.cellValue);
+  } else if (id === "set-null" && rIdx !== null && cIdx !== null) {
+    await applyCellValue(rIdx, cIdx, null);
+  } else if (id === "copy-cell") {
+    await navigator.clipboard?.writeText(formatCellText(gridMenu.cellValue)).catch(() => undefined);
+  } else if (id === "copy-row-json" && row) {
+    await navigator.clipboard?.writeText(formatRowAsJson(cols, row)).catch(() => undefined);
+  } else if (id === "copy-row-csv" && row) {
+    await navigator.clipboard?.writeText(formatRowAsCsv(cols, row)).catch(() => undefined);
+  } else if (id === "copy-row-sql" && row) {
+    await navigator.clipboard?.writeText(formatRowAsSqlInsert(props.tableName, cols, row)).catch(() => undefined);
+  } else if (id === "filter-val" && gridMenu.colName) {
+    whereClause.value =
+      gridMenu.cellValue === null || gridMenu.cellValue === undefined
+        ? `${gridMenu.colName} IS NULL`
+        : `${gridMenu.colName} = ${sqlLiteral(gridMenu.cellValue)}`;
+    pageIndex.value = 0;
+    await loadData();
+  } else if (id === "clear-filter") {
+    whereClause.value = "";
+    pageIndex.value = 0;
+    await loadData();
+  } else if (id === "add-row") {
+    addEmptyRow();
+  } else if (id === "toggle-delete" && rIdx !== null) {
+    selectedRowIndex.value = rIdx;
+    toggleDeleteSelectedRow();
+  } else if (id === "refresh") {
+    await loadData();
   }
 }
 
@@ -474,7 +609,12 @@ onMounted(() => {
 
     <!-- Data Grid -->
     <template v-if="viewTab === 'data'">
-      <div tabindex="0" class="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]" @keydown="handleGridKeydown">
+      <div
+        tabindex="0"
+        class="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
+        @keydown="handleGridKeydown"
+        @contextmenu.prevent="openGridPanelMenu($event)"
+      >
         <table v-if="rowsPage" class="w-full border-collapse">
           <thead class="sticky top-0 dbn-elevated border-b dbn-border z-10">
             <tr>
@@ -483,6 +623,7 @@ onMounted(() => {
                 v-for="col in rowsPage.columns"
                 :key="col"
                 class="px-2.5 py-1 text-left border-r dbn-border whitespace-nowrap"
+                @contextmenu.prevent.stop="openHeaderMenu($event, col)"
               >
                 <div class="flex items-center gap-1 font-medium">
                   <KeyRound v-if="columnMetaByName[col]?.primaryKey" class="w-3 h-3 dbn-text-warning" />
@@ -536,6 +677,7 @@ onMounted(() => {
                   isCellEdited(rIdx, cIdx) ? 'bg-amber-500/20 dbn-text-warning' : '',
                 ]"
                 @dblclick="startEditCell(rIdx, cIdx, cellDisplayValue(rIdx, cIdx, cell))"
+                @contextmenu.prevent.stop="openCellMenu($event, rIdx, cIdx, cell)"
               >
                 <input
                   v-if="editingCell?.rowIdx === rIdx && editingCell?.colIdx === cIdx"
@@ -618,6 +760,15 @@ onMounted(() => {
           void commitAllChanges(allowDestr, true);
         }
       "
+    />
+
+    <AppContextMenu
+      :open="gridMenu.open"
+      :x="gridMenu.x"
+      :y="gridMenu.y"
+      :items="gridMenu.items"
+      @close="gridMenu.open = false"
+      @select="onSelectGridMenu"
     />
   </div>
 </template>
