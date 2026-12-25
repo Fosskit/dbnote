@@ -1,6 +1,7 @@
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import type { ConnectionSchemaCache, TableColumnInfo } from "@/lib/api";
-import { statementRangeAtCursor } from "./sqlStatements";
+import { statementRangeAtCursor, stripLiteralsAndComments } from "./sqlStatements";
+export { stripLiteralsAndComments };
 
 export interface TableRef {
   raw: string;
@@ -168,69 +169,6 @@ const AFTER_COLUMN_KEYWORDS = [
   "HAVING",
   "LIMIT",
 ];
-
-/**
- * Replaces string literals and SQL comments with spaces while keeping indices aligned.
- */
-export function stripLiteralsAndComments(sql: string): string {
-  let out = "";
-  let i = 0;
-  const n = sql.length;
-  while (i < n) {
-    const ch = sql[i];
-    const next = sql[i + 1];
-    if (ch === "-" && next === "-") {
-      out += "  ";
-      i += 2;
-      while (i < n && sql[i] !== "\n") {
-        out += " ";
-        i++;
-      }
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      out += "  ";
-      i += 2;
-      while (i < n && !(sql[i] === "*" && sql[i + 1] === "/")) {
-        out += sql[i] === "\n" ? "\n" : " ";
-        i++;
-      }
-      if (i < n) {
-        out += "  ";
-        i += 2;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      out += " ";
-      i++;
-      while (i < n) {
-        if (sql[i] === "\\" && i + 1 < n) {
-          out += "  ";
-          i += 2;
-          continue;
-        }
-        if (sql[i] === quote) {
-          out += " ";
-          i++;
-          if (sql[i] === quote) {
-            out += " ";
-            i++;
-            continue;
-          }
-          break;
-        }
-        out += sql[i] === "\n" ? "\n" : " ";
-        i++;
-      }
-      continue;
-    }
-    out += ch;
-    i++;
-  }
-  return out;
-}
 
 function cleanIdent(raw: string): string {
   return raw.replace(/[`"]/g, "").trim();
