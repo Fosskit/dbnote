@@ -67,6 +67,15 @@ export function createSqlEditorTheme(mode: ThemeMode) {
       ".cm-diagnostic-error": {
         borderLeft: "3px solid #f43f5e",
       },
+      ".cm-searchMatch": {
+        backgroundColor: isDark ? "rgb(245 158 11 / 0.24)" : "rgb(245 158 11 / 0.30)",
+        borderRadius: "2px",
+      },
+      ".cm-searchMatch.cm-searchMatch-selected": {
+        backgroundColor: "var(--dbn-accent-soft)",
+        outline: "1px solid var(--dbn-accent)",
+        borderRadius: "2px",
+      },
     },
     { dark: isDark },
   );
@@ -76,7 +85,7 @@ export function createSqlEditorTheme(mode: ThemeMode) {
     { tag: [t.function(t.variableName), t.standard(t.name)], color: isDark ? "#38bdf8" : "#0284c7" },
     { tag: [t.string, t.special(t.string)], color: isDark ? "#34d399" : "#059669" },
     { tag: [t.number, t.bool, t.null], color: isDark ? "#fbbf24" : "#d97706" },
-    { tag: [t.comment, t.lineComment, t.blockComment], color: isDark ? "#64748b" : "#94a3b8", fontStyle: "italic" },
+    { tag: [t.comment, t.lineComment, t.blockComment], color: isDark ? "#64748b" : "#64748b", fontStyle: "italic" },
     { tag: [t.operator, t.punctuation], color: isDark ? "#94a3b8" : "#475569" },
     { tag: [t.typeName, t.propertyName], color: isDark ? "#c084fc" : "#7c3aed" },
   ]);

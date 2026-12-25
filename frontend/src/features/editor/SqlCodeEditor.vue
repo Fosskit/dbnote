@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { EditorState, EditorSelection, Compartment } from "@codemirror/state";
 import {
   EditorView,
@@ -15,11 +15,17 @@ import { copyLineDown, defaultKeymap, history, historyKeymap, toggleComment } fr
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, startCompletion } from "@codemirror/autocomplete";
 import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
 import {
+  findNext,
+  findPrevious,
   highlightSelectionMatches,
-  openSearchPanel,
-  searchKeymap,
+  replaceAll,
+  replaceNext,
+  search,
+  SearchQuery,
+  selectMatches,
   selectNextOccurrence,
   selectSelectionMatches,
+  setSearchQuery,
 } from "@codemirror/search";
 import { linter, lintGutter, type Diagnostic } from "@codemirror/lint";
 import { sql, MySQL, SQLite, StandardSQL } from "@codemirror/lang-sql";
@@ -31,6 +37,7 @@ import { createSqlCompletionSource } from "./sqlCompletion";
 import { lintSqlSemantics } from "./sqlSemanticLint";
 import { expandSmartSelection, formatSqlClient, selectCurrentStatement, statementRangeAtCursor } from "./sqlStatements";
 import { useSchemaCache } from "./useSchemaCache";
+import SqlSearchBar from "./SqlSearchBar.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -79,9 +86,21 @@ async function refreshSchemaCache() {
 }
 
 const hostRef = ref<HTMLElement | null>(null);
+const searchBarRef = ref<InstanceType<typeof SqlSearchBar> | null>(null);
 let view: EditorView | null = null;
 const themeCompartment = new Compartment();
 const langCompartment = new Compartment();
+
+const searchOpen = ref(false);
+const showReplace = ref(false);
+const searchText = ref("");
+const replaceText = ref("");
+const caseSensitive = ref(false);
+const wholeWord = ref(false);
+const regexp = ref(false);
+const matchCount = ref(0);
+const activeMatchIndex = ref(0);
+const regexError = ref(false);
 
 function dialectFor(driver: DriverKind) {
   if (driver === "mariadb" || driver === "mysql") return MySQL;
@@ -109,15 +128,17 @@ function runAtCursorOrSelection(): boolean {
   return true;
 }
 
-function handleFormat() {
+async function handleFormat() {
   if (!view) return;
   const sel = view.state.selection.main;
   const fullText = view.state.doc.toString();
   if (sel.from !== sel.to) {
-    const formatted = formatSqlClient(fullText.slice(sel.from, sel.to), props.driver);
+    const formatted = await formatSqlClient(fullText.slice(sel.from, sel.to), props.driver);
+    if (!view) return;
     view.dispatch({ changes: { from: sel.from, to: sel.to, insert: formatted } });
   } else {
-    const formatted = formatSqlClient(fullText, props.driver);
+    const formatted = await formatSqlClient(fullText, props.driver);
+    if (!view) return;
     view.dispatch({ changes: { from: 0, to: fullText.length, insert: formatted } });
   }
 }
@@ -146,8 +167,116 @@ function handleToggleComment() {
   if (view) toggleComment(view);
 }
 
+function buildSearchQuery(): SearchQuery {
+  return new SearchQuery({
+    search: searchOpen.value ? searchText.value : "",
+    replace: replaceText.value,
+    caseSensitive: caseSensitive.value,
+    wholeWord: wholeWord.value,
+    regexp: regexp.value,
+  });
+}
+
+function updateMatchStats(q?: SearchQuery) {
+  if (!view || !searchOpen.value || !searchText.value) {
+    matchCount.value = 0;
+    activeMatchIndex.value = 0;
+    regexError.value = false;
+    return;
+  }
+  const query = q ?? buildSearchQuery();
+  if (!query.valid) {
+    matchCount.value = 0;
+    activeMatchIndex.value = 0;
+    regexError.value = regexp.value;
+    return;
+  }
+  regexError.value = false;
+  const sel = view.state.selection.main;
+  const cursor = query.getCursor(view.state.doc);
+  let count = 0;
+  let active = 0;
+  const MAX_COUNT = 5000;
+  let step = cursor.next();
+  while (!step.done) {
+    count++;
+    if (step.value.from === sel.from && step.value.to === sel.to) {
+      active = count;
+    }
+    if (count >= MAX_COUNT) break;
+    step = cursor.next();
+  }
+  matchCount.value = count;
+  activeMatchIndex.value = active;
+}
+
+function syncSearchQuery() {
+  if (!view) return;
+  const q = buildSearchQuery();
+  view.dispatch({ effects: setSearchQuery.of(q) });
+  updateMatchStats(q);
+}
+
+function openFind(withReplace = false) {
+  if (!view) return;
+  const sel = view.state.selection.main;
+  if (!sel.empty) {
+    const selected = view.state.doc.sliceString(sel.from, sel.to);
+    if (!selected.includes("\n")) {
+      searchText.value = selected;
+    }
+  }
+  searchOpen.value = true;
+  if (withReplace) showReplace.value = true;
+  syncSearchQuery();
+  void nextTick(() => {
+    if (withReplace && searchText.value) {
+      searchBarRef.value?.focusReplace();
+    } else {
+      searchBarRef.value?.focusFind();
+    }
+  });
+}
+
+function closeFind() {
+  searchOpen.value = false;
+  syncSearchQuery();
+  view?.focus();
+}
+
+function handleFindNext() {
+  if (!view) return;
+  findNext(view);
+  updateMatchStats();
+}
+
+function handleFindPrev() {
+  if (!view) return;
+  findPrevious(view);
+  updateMatchStats();
+}
+
+function handleSelectAllMatches() {
+  if (!view) return;
+  selectMatches(view);
+  updateMatchStats();
+  view.focus();
+}
+
+function handleReplaceNext() {
+  if (!view) return;
+  replaceNext(view);
+  updateMatchStats();
+}
+
+function handleReplaceAll() {
+  if (!view) return;
+  replaceAll(view);
+  updateMatchStats();
+}
+
 function handleOpenFind() {
-  if (view) openSearchPanel(view);
+  openFind(false);
 }
 
 function addCursorVertical(editorView: EditorView, dir: -1 | 1): boolean {
@@ -245,6 +374,7 @@ onMounted(() => {
       foldGutter(),
       bracketMatching(),
       closeBrackets(),
+      search(),
       highlightSelectionMatches(),
       lintGutter(),
       sqlLinter,
@@ -310,14 +440,60 @@ onMounted(() => {
           key: "Mod-Shift-l",
           run: (v) => selectCurrentStatement(v),
         },
+        {
+          key: "Mod-f",
+          preventDefault: true,
+          run: () => {
+            openFind(false);
+            return true;
+          },
+        },
+        {
+          key: "Mod-h",
+          preventDefault: true,
+          run: () => {
+            openFind(true);
+            return true;
+          },
+        },
+        {
+          key: "F3",
+          preventDefault: true,
+          run: (v) => findNext(v),
+        },
+        {
+          key: "Mod-g",
+          preventDefault: true,
+          run: (v) => findNext(v),
+        },
+        {
+          key: "Shift-F3",
+          preventDefault: true,
+          run: (v) => findPrevious(v),
+        },
+        {
+          key: "Mod-Shift-g",
+          preventDefault: true,
+          run: (v) => findPrevious(v),
+        },
+        {
+          key: "Escape",
+          run: () => {
+            if (!searchOpen.value) return false;
+            closeFind();
+            return true;
+          },
+        },
         ...closeBracketsKeymap,
         ...defaultKeymap,
-        ...searchKeymap,
         ...historyKeymap,
         ...foldKeymap,
         ...completionKeymap,
       ]),
       EditorView.updateListener.of((update) => {
+        if (searchOpen.value && (update.docChanged || update.selectionSet)) {
+          updateMatchStats();
+        }
         if (update.docChanged) {
           emit("update:modelValue", update.state.doc.toString());
           const insertedDot = update.transactions.some(
@@ -375,6 +551,10 @@ watch(
   },
 );
 
+watch([searchOpen, searchText, replaceText, caseSensitive, wholeWord, regexp], () => {
+  syncSearchQuery();
+});
+
 onBeforeUnmount(() => {
   view?.destroy();
   view = null;
@@ -402,17 +582,17 @@ defineExpose({
 <template>
   <div
     class="flex flex-col overflow-hidden dbn-input"
-    :class="flush ? 'border-b dbn-border' : 'rounded-md border dbn-border'"
+    :class="flush ? '' : 'rounded-md border dbn-border'"
   >
     <!-- Compact Editor Intelligence Bar -->
     <div v-if="showToolbar" class="flex items-center justify-between px-2.5 py-1 border-b dbn-border dbn-panel text-[11px] dbn-muted">
       <div class="flex items-center gap-2">
-        <span class="font-mono uppercase text-[10px]">{{ driver }}</span>
+        <span class="font-mono uppercase text-[11px]">{{ driver }}</span>
         <span v-if="database" class="font-mono opacity-80">· {{ database }}</span>
         <button
           v-if="connectionId && driver !== 'redis'"
           type="button"
-          class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:opacity-100 text-[10px]"
+          class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:opacity-100 text-[11px]"
           title="Refresh cached databases, tables & columns for autocomplete"
           @click="refreshSchemaCache"
         >
@@ -450,6 +630,32 @@ defineExpose({
         </button>
       </div>
     </div>
+
+    <SqlSearchBar
+      ref="searchBarRef"
+      :open="searchOpen"
+      :show-replace="showReplace"
+      :query="searchText"
+      :replace-text="replaceText"
+      :case-sensitive="caseSensitive"
+      :whole-word="wholeWord"
+      :regexp="regexp"
+      :match-count="matchCount"
+      :active-match-index="activeMatchIndex"
+      :regex-error="regexError"
+      @update:query="searchText = $event"
+      @update:replace-text="replaceText = $event"
+      @update:case-sensitive="caseSensitive = $event"
+      @update:whole-word="wholeWord = $event"
+      @update:regexp="regexp = $event"
+      @update:show-replace="showReplace = $event"
+      @next="handleFindNext"
+      @prev="handleFindPrev"
+      @select-all="handleSelectAllMatches"
+      @replace="handleReplaceNext"
+      @replace-all="handleReplaceAll"
+      @close="closeFind"
+    />
 
     <div
       ref="hostRef"
