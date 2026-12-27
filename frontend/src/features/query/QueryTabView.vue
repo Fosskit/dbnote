@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import {
   AlertCircle,
   ArrowDown,
@@ -22,10 +22,13 @@ import {
   X,
 } from "lucide-vue-next";
 import type { ConnectionConfig, QueryResult, TransactionStatus } from "../../lib/api";
+import AppContextMenu, { type ContextMenuItem } from "../../components/ui/AppContextMenu.vue";
 import AppIcon from "../../components/ui/AppIcon.vue";
 import AppSelect, { type SelectOption } from "../../components/ui/AppSelect.vue";
 import SqlCodeEditor from "../editor/SqlCodeEditor.vue";
 import { useSchemaCache } from "../editor/useSchemaCache";
+import { isConnected } from "../../composables/useConnectionState";
+import { formatCellText, formatRowAsCsv, formatRowAsJson, formatRowAsSqlInsert } from "../../lib/rowCopyUtils";
 
 export interface QueryTabState {
   id: string;
@@ -202,6 +205,11 @@ const activeDatabaseOptions = computed<SelectOption<string>[]>(() => {
   return [{ value: "", label: "Select database..." }, ...dbs.map((d) => ({ value: d, label: d }))];
 });
 
+const activeConnDisconnected = computed(() => {
+  const cid = props.tab.connectionId || props.activeConnectionId;
+  return Boolean(cid && !isConnected(cid));
+});
+
 const filteredResultRows = computed(() => {
   const res = props.tab.result;
   if (!res) return [];
@@ -340,6 +348,142 @@ function exportQueryResult(format: "csv" | "json") {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+const resultMenu = reactive<{
+  open: boolean;
+  x: number;
+  y: number;
+  colIdx: number | null;
+  row: unknown[] | null;
+  cellValue: unknown;
+  items: ContextMenuItem[];
+}>({ open: false, x: 0, y: 0, colIdx: null, row: null, cellValue: null, items: [] });
+
+function openResultHeaderMenu(ev: MouseEvent, colIdx: number) {
+  resultMenu.colIdx = colIdx;
+  resultMenu.row = null;
+  resultMenu.cellValue = null;
+  resultMenu.x = ev.clientX;
+  resultMenu.y = ev.clientY;
+  resultMenu.items = [
+    { id: "sort-asc", label: "Sort Ascending", icon: "filter" },
+    { id: "sort-desc", label: "Sort Descending", icon: "filter" },
+    { id: "clear-sort", label: "Clear Sort", disabled: resultSortCol.value === null },
+    { id: "div-col", label: "", divider: true },
+    { id: "copy-col-name", label: "Copy Column Name", icon: "copy" },
+    { id: "copy-col-values", label: "Copy Column Values", icon: "copy" },
+  ];
+  resultMenu.open = true;
+}
+
+function openResultCellMenu(ev: MouseEvent, absRowIdx: number, colIdx: number, row: unknown[], cell: unknown) {
+  const colName = props.tab.result?.columns[colIdx] ?? "";
+  selectCell(absRowIdx, colName, cell);
+  resultMenu.colIdx = colIdx;
+  resultMenu.row = row;
+  resultMenu.cellValue = cell;
+  resultMenu.x = ev.clientX;
+  resultMenu.y = ev.clientY;
+  resultMenu.items = [
+    { id: "copy-cell", label: "Copy Cell Value", icon: "copy" },
+    { id: "copy-row-json", label: "Copy Row as JSON", icon: "copy" },
+    { id: "copy-row-csv", label: "Copy Row as CSV", icon: "copy" },
+    { id: "copy-row-sql", label: "Copy Row as SQL INSERT", icon: "copy" },
+    { id: "div-flt", label: "", divider: true },
+    { id: "filter-val", label: "Filter by This Value", icon: "filter" },
+    { id: "clear-filter", label: "Clear Filter", disabled: !resultFilter.value },
+    { id: "sort-asc", label: "Sort Column Ascending" },
+    { id: "sort-desc", label: "Sort Column Descending" },
+    { id: "div-exp", label: "", divider: true },
+    {
+      id: "export-sub",
+      label: "Export",
+      icon: "download",
+      children: [
+        { id: "export-csv", label: "Export CSV", icon: "download" },
+        { id: "export-json", label: "Export JSON", icon: "download" },
+        { id: "export-table", label: "Export to Table", icon: "database" },
+      ],
+    },
+    { id: "toggle-max", label: resultsMaximized.value ? "Restore Results Pane" : "Maximize Results Pane" },
+  ];
+  resultMenu.open = true;
+}
+
+function openResultPanelMenu(ev: MouseEvent) {
+  resultMenu.colIdx = null;
+  resultMenu.row = null;
+  resultMenu.cellValue = null;
+  resultMenu.x = ev.clientX;
+  resultMenu.y = ev.clientY;
+  const items: ContextMenuItem[] = [];
+  if (props.tab.error) {
+    items.push({ id: "copy-error", label: "Copy Error", icon: "copy" });
+  }
+  if (props.tab.result) {
+    items.push(
+      { id: "export-csv", label: "Export CSV", icon: "download" },
+      { id: "export-json", label: "Export JSON", icon: "download" },
+    );
+  }
+  if (items.length > 0) items.push({ id: "div-pane", label: "", divider: true });
+  items.push({ id: "toggle-max", label: resultsMaximized.value ? "Restore Results Pane" : "Maximize Results Pane" });
+  if (!props.tab.running) {
+    items.push({ id: "close-results", label: "Close Results", icon: "trash", danger: true });
+  }
+  resultMenu.items = items;
+  resultMenu.open = true;
+}
+
+async function onSelectResultMenu(id: string) {
+  const res = props.tab.result;
+  const colIdx = resultMenu.colIdx;
+  const row = resultMenu.row;
+
+  if (id === "sort-asc" && colIdx !== null) {
+    resultSortCol.value = colIdx;
+    resultSortDir.value = "asc";
+  } else if (id === "sort-desc" && colIdx !== null) {
+    resultSortCol.value = colIdx;
+    resultSortDir.value = "desc";
+  } else if (id === "clear-sort") {
+    resultSortCol.value = null;
+  } else if (id === "copy-col-name" && colIdx !== null && res) {
+    await navigator.clipboard?.writeText(res.columns[colIdx] ?? "").catch(() => undefined);
+  } else if (id === "copy-col-values" && colIdx !== null) {
+    const vals = filteredResultRows.value.map((r) => formatCellText(r[colIdx])).join("\n");
+    await navigator.clipboard?.writeText(vals).catch(() => undefined);
+  } else if (id === "copy-cell") {
+    await navigator.clipboard?.writeText(formatCellText(resultMenu.cellValue)).catch(() => undefined);
+  } else if (id === "copy-row-json" && row && res) {
+    await navigator.clipboard?.writeText(formatRowAsJson(res.columns, row)).catch(() => undefined);
+  } else if (id === "copy-row-csv" && row && res) {
+    await navigator.clipboard?.writeText(formatRowAsCsv(res.columns, row)).catch(() => undefined);
+  } else if (id === "copy-row-sql" && row && res) {
+    await navigator.clipboard?.writeText(formatRowAsSqlInsert("query_result", res.columns, row)).catch(() => undefined);
+  } else if (id === "filter-val") {
+    resultFilter.value = resultMenu.cellValue === null || resultMenu.cellValue === undefined ? "" : String(resultMenu.cellValue);
+  } else if (id === "clear-filter") {
+    resultFilter.value = "";
+  } else if (id === "export-csv") {
+    exportQueryResult("csv");
+  } else if (id === "export-json") {
+    exportQueryResult("json");
+  } else if (id === "export-table" && res) {
+    emit("exportToTable", {
+      columns: res.columns,
+      rows: filteredResultRows.value,
+      connectionId: props.tab.connectionId || props.activeConnectionId,
+      database: props.tab.database,
+    });
+  } else if (id === "copy-error") {
+    await copyErrorText();
+  } else if (id === "toggle-max") {
+    resultsMaximized.value = !resultsMaximized.value;
+  } else if (id === "close-results") {
+    closeResults();
+  }
+}
 </script>
 
 <template>
@@ -403,6 +547,14 @@ function exportQueryResult(format: "csv" | "json") {
           title="Connected to PRODUCTION server — write/destructive queries require confirmation"
         >
           <AppIcon name="shield" size-class="w-3 h-3 dbn-text-danger" /> PRODUCTION
+        </span>
+
+        <span
+          v-if="activeConnDisconnected"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded border dbn-alert-warning font-medium text-[11px]"
+          title="Connection is disconnected — connect in the Connections panel to run queries"
+        >
+          <AppIcon name="unlink" size-class="w-3 h-3" /> Disconnected
         </span>
       </div>
 
@@ -569,6 +721,7 @@ function exportQueryResult(format: "csv" | "json") {
         :aria-busy="tab.running ? 'true' : 'false'"
         class="flex-shrink-0 border-t dbn-border dbn-panel flex flex-col min-h-0 overflow-hidden"
         :style="resultsMaximized ? { flex: '1 1 0%' } : { height: `${resultsHeight}px` }"
+        @contextmenu.prevent="openResultPanelMenu($event)"
       >
         <!-- Results Header Bar -->
         <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b dbn-border dbn-elevated text-[11px] flex-shrink-0">
@@ -726,6 +879,7 @@ function exportQueryResult(format: "csv" | "json") {
                     :aria-sort="resultSortCol === cIdx ? (resultSortDir === 'asc' ? 'ascending' : 'descending') : 'none'"
                     class="relative px-3 py-1.5 text-left font-medium border-r dbn-border cursor-pointer dbn-hover select-none whitespace-nowrap"
                     @click="toggleResultSort(cIdx)"
+                    @contextmenu.prevent.stop="openResultHeaderMenu($event, cIdx)"
                   >
                     <span class="flex items-center gap-1 min-w-0 pr-1.5">
                       <span class="truncate">{{ col }}</span>
@@ -764,6 +918,7 @@ function exportQueryResult(format: "csv" | "json") {
                         : '',
                     ]"
                     @click="selectCell(virtualResult.start + idx, tab.result.columns[cIdx], cell)"
+                    @contextmenu.prevent.stop="openResultCellMenu($event, virtualResult.start + idx, cIdx, row, cell)"
                   >
                     <span v-if="cell === null || cell === undefined" class="dbn-muted italic opacity-75">NULL</span>
                     <template v-else>{{ cell }}</template>
@@ -817,5 +972,14 @@ function exportQueryResult(format: "csv" | "json") {
         </span>
       </div>
     </div>
+
+    <AppContextMenu
+      :open="resultMenu.open"
+      :x="resultMenu.x"
+      :y="resultMenu.y"
+      :items="resultMenu.items"
+      @close="resultMenu.open = false"
+      @select="onSelectResultMenu"
+    />
   </div>
 </template>

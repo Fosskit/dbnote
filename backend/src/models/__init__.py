@@ -530,7 +530,7 @@ class TransferResult(CamelModel):
 
 class BackgroundJob(CamelModel):
     id: str
-    kind: Literal["transfer", "excel_import", "query", "export", "backup", "dump", "task_list"]
+    kind: Literal["transfer", "excel_import", "sql_import", "query", "export", "backup", "dump", "task_list"]
     title: str
     status: Literal["queued", "running", "completed", "failed", "cancelled"]
     progress: int = 0
@@ -733,6 +733,16 @@ class DumpToolRequest(CamelModel):
     disable_foreign_keys: bool = True
     single_transaction: bool = False
     lock_tables: bool = False
+    mode: ExecutionMode = "background"
+
+
+class SqlImportRequest(CamelModel):
+    connection_id: str
+    database: str | None = None
+    file_path: str
+    continue_on_error: bool = False
+    disable_foreign_keys: bool = True
+    allow_destructive: bool = False
     mode: ExecutionMode = "background"
 
 

@@ -213,7 +213,8 @@ function buildPayload(): ConnectionConfig {
     username: form.driver === "sqlite" ? null : form.username || null,
     password: form.password ? form.password : null,
     ssl: form.ssl,
-    sslVerify: true,
+    sslVerify: props.editing?.sslVerify ?? true,
+    visibleDatabases: props.editing?.visibleDatabases ?? null,
     ssh:
       form.driver !== "sqlite" && form.sshEnabled
         ? {
@@ -243,7 +244,33 @@ async function handleInstallDriver() {
   }
 }
 
+function validatePorts(): string | null {
+  if (form.driver === "sqlite") return null;
+  const rawPort = form.port.trim();
+  if (rawPort) {
+    const num = Number(rawPort);
+    if (!/^\d+$/.test(rawPort) || num < 1 || num > 65535) {
+      return "Port must be a number between 1 and 65535.";
+    }
+  }
+  if (form.sshEnabled) {
+    const rawSshPort = form.sshPort.trim();
+    if (rawSshPort) {
+      const num = Number(rawSshPort);
+      if (!/^\d+$/.test(rawSshPort) || num < 1 || num > 65535) {
+        return "SSH Port must be a number between 1 and 65535.";
+      }
+    }
+  }
+  return null;
+}
+
 async function handleTestConnection() {
+  const portErr = validatePorts();
+  if (portErr) {
+    error.value = portErr;
+    return;
+  }
   testing.value = true;
   testResult.value = null;
   error.value = null;
@@ -279,6 +306,11 @@ async function handleCreateGroup() {
 }
 
 async function handleSave() {
+  const portErr = validatePorts();
+  if (portErr) {
+    error.value = portErr;
+    return;
+  }
   saving.value = true;
   error.value = null;
   try {

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable, Iterable
 
 import aiosqlite
 
@@ -59,6 +60,67 @@ class SqliteDriver:
                 return [], [], elapsed_ms, f"Affected rows: {cursor.rowcount}"
             finally:
                 unregister_query_canceller(query_id)
+
+    def _execute_script_stream_sync(
+        self,
+        statements: Iterable[str],
+        *,
+        disable_foreign_keys: bool = True,
+        continue_on_error: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> tuple[int, int]:
+        executed = 0
+        errors = 0
+        conn = sqlite3.connect(self._path)
+        try:
+            if disable_foreign_keys:
+                conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            for idx, stmt in enumerate(statements, start=1):
+                if is_cancelled and is_cancelled():
+                    if not continue_on_error:
+                        conn.rollback()
+                    raise RuntimeError("Cancelled by user.")
+                try:
+                    conn.execute(stmt)
+                    executed += 1
+                except Exception as exc:
+                    if continue_on_error:
+                        errors += 1
+                    else:
+                        conn.rollback()
+                        raise RuntimeError(f"Statement #{idx} failed: {exc}") from exc
+                if on_progress and idx % 25 == 0:
+                    on_progress(executed)
+            conn.commit()
+        finally:
+            try:
+                if disable_foreign_keys:
+                    conn.execute("PRAGMA foreign_keys = ON")
+                conn.execute("PRAGMA synchronous = FULL")
+            except Exception:
+                pass
+            conn.close()
+        return executed, errors
+
+    async def execute_script_stream(
+        self,
+        statements: Iterable[str],
+        *,
+        disable_foreign_keys: bool = True,
+        continue_on_error: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> tuple[int, int]:
+        return await asyncio.to_thread(
+            self._execute_script_stream_sync,
+            statements,
+            disable_foreign_keys=disable_foreign_keys,
+            continue_on_error=continue_on_error,
+            is_cancelled=is_cancelled,
+            on_progress=on_progress,
+        )
 
     async def list_databases(self) -> list[str]:
         return ["main"]

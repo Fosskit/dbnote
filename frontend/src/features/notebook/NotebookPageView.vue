@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { onMounted, reactive, ref, watch } from "vue";
 import { CalendarClock, Plus } from "lucide-vue-next";
+import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import { api, type ConnectionConfig, type NotebookPage, type NotebookSnapshot } from "@/lib/api";
 import NotebookBlockCard from "./NotebookBlockCard.vue";
 import NotebookSnapshotModal from "./NotebookSnapshotModal.vue";
@@ -77,10 +78,36 @@ async function deleteBlock(idx: number) {
 
 watch(() => props.pageId, () => void loadPage());
 onMounted(() => void loadPage());
+
+const pageMenu = reactive<{ open: boolean; x: number; y: number; items: ContextMenuItem[] }>({
+  open: false,
+  x: 0,
+  y: 0,
+  items: [],
+});
+
+function openPageMenu(ev: MouseEvent) {
+  if (!page.value) return;
+  pageMenu.x = ev.clientX;
+  pageMenu.y = ev.clientY;
+  pageMenu.items = [
+    { id: "add-sql", label: "Add SQL Step", icon: "plus" },
+    { id: "add-note", label: "Add Note", icon: "page" },
+    { id: "div", label: "", divider: true },
+    { id: "reload", label: "Reload Page", icon: "refresh" },
+  ];
+  pageMenu.open = true;
+}
+
+function onSelectPageMenu(id: string) {
+  if (id === "add-sql") addBlock("sql");
+  else if (id === "add-note") addBlock("note");
+  else if (id === "reload") void loadPage();
+}
 </script>
 
 <template>
-  <div class="flex flex-col h-full min-h-0 dbn-canvas text-xs">
+  <div class="flex flex-col h-full min-h-0 dbn-canvas text-xs" @contextmenu.prevent="openPageMenu($event)">
     <div v-if="loading" class="flex-1 flex items-center justify-center dbn-muted">Loading page...</div>
     <div v-else-if="!page" class="flex-1 flex items-center justify-center dbn-muted">Page not found.</div>
     <template v-else>
@@ -128,6 +155,15 @@ onMounted(() => void loadPage());
       :title="popup.title"
       :snapshot-id="popup.snapshotId"
       :live-snapshot="popup.liveSnapshot"
+    />
+
+    <AppContextMenu
+      :open="pageMenu.open"
+      :x="pageMenu.x"
+      :y="pageMenu.y"
+      :items="pageMenu.items"
+      @close="pageMenu.open = false"
+      @select="onSelectPageMenu"
     />
   </div>
 </template>

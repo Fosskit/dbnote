@@ -75,6 +75,16 @@ class WindowApi:
             return str(result[0])
         return None
 
+    def pick_file(self, file_types: list[str] | None = None) -> str | None:
+        if not self._window:
+            return None
+        dialog_type = webview.FileDialog.OPEN if hasattr(webview, "FileDialog") else webview.OPEN_DIALOG
+        kwargs = {"file_types": tuple(file_types)} if file_types else {}
+        result = self._window.create_file_dialog(dialog_type, **kwargs)
+        if result and len(result) > 0:
+            return str(result[0])
+        return None
+
 
 def _find_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -168,7 +178,11 @@ def main() -> None:
     win.events.shown += _on_shown
     webview_storage = DATA_DIR / "webview"
     webview_storage.mkdir(parents=True, exist_ok=True)
+    # debug=False disables WebView2's AreBrowserAcceleratorKeysEnabled,
+    # AreDefaultContextMenusEnabled, AreDevToolsEnabled, and IsStatusBarEnabled
+    # in edgechromium.py while keeping them enabled in --dev (debug=True).
     webview.start(
+        debug=False,
         private_mode=False,
         storage_path=str(webview_storage),
         icon=str(icon_path) if icon_path else None,

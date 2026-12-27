@@ -65,7 +65,7 @@ class JobManager:
 
     def create_job(
         self,
-        kind: Literal["transfer", "excel_import", "query", "export", "backup", "dump", "task_list"],
+        kind: Literal["transfer", "excel_import", "sql_import", "query", "export", "backup", "dump", "task_list"],
         title: str,
         total_rows: int = 0,
         detail: str = "",

@@ -91,9 +91,28 @@ const exportOutputPath = ref("exports/export.csv");
 const exportIncludeHeaders = ref(true);
 
 // Import options
+const importMode = ref<"sql" | "excel">("sql");
 const importFilePath = ref("");
 const importTargetTable = ref("");
 const importAutoIdPk = ref(false);
+const sqlImportDisableFk = ref(true);
+const sqlImportContinueOnError = ref(false);
+const hasDesktopFilePicker = computed(() =>
+  Boolean((window as unknown as { pywebview?: { api?: { pick_file?: unknown } } }).pywebview?.api?.pick_file),
+);
+
+async function browseImportFile() {
+  const picker = (window as unknown as {
+    pywebview?: { api?: { pick_file?: (types?: string[]) => Promise<string | null> } };
+  }).pywebview?.api?.pick_file;
+  if (!picker) return;
+  const filters =
+    importMode.value === "sql"
+      ? ["SQL Backups (*.sql;*.gz;*.zip)", "All files (*.*)"]
+      : ["Spreadsheets (*.xlsx;*.csv)", "All files (*.*)"];
+  const picked = await picker(filters);
+  if (picked) importFilePath.value = picked;
+}
 
 // Backup & Dump options (rich multi-DB + per-DB table config)
 const backupConfig = ref<BackupDumpConfig>({
@@ -226,45 +245,71 @@ const isTargetProd = computed(() => {
   return conn?.environment === "prod" && (activeTool.value === "transfer" || activeTool.value === "import");
 });
 
-async function loadSrcDatabases() {
+let srcDbLoadSeq = 0;
+let srcTableLoadSeq = 0;
+let tgtDbLoadSeq = 0;
+
+async function loadSrcDatabases(preferredDb?: string) {
+  const seq = ++srcDbLoadSeq;
   srcDbs.value = [];
   srcDb.value = "";
   srcTables.value = [];
   selectedTables.value = [];
   if (!srcConnId.value) return;
   try {
-    srcDbs.value = await api.listDatabases(srcConnId.value);
+    const list = await api.listDatabases(srcConnId.value);
+    if (seq !== srcDbLoadSeq) return;
+    srcDbs.value = list;
     const conn = sqlConnections.value.find((c) => c.id === srcConnId.value);
-    srcDb.value = conn?.database && srcDbs.value.includes(conn.database) ? conn.database : (srcDbs.value[0] ?? "");
+    if (preferredDb && (list.includes(preferredDb) || list.length === 0)) {
+      srcDb.value = preferredDb;
+    } else {
+      srcDb.value = conn?.database && list.includes(conn.database) ? conn.database : (list[0] ?? "");
+    }
   } catch {
+    if (seq !== srcDbLoadSeq) return;
     srcDbs.value = [];
+    if (preferredDb) srcDb.value = preferredDb;
   }
 }
 
 async function loadSrcTables() {
+  const seq = ++srcTableLoadSeq;
   srcTables.value = [];
   selectedTables.value = [];
   if (!srcConnId.value) return;
   loadingTables.value = true;
   try {
-    srcTables.value = await api.listTables(srcConnId.value, srcDb.value || undefined);
+    const list = await api.listTables(srcConnId.value, srcDb.value || undefined);
+    if (seq !== srcTableLoadSeq) return;
+    srcTables.value = list;
   } catch {
+    if (seq !== srcTableLoadSeq) return;
     srcTables.value = [];
   } finally {
-    loadingTables.value = false;
+    if (seq === srcTableLoadSeq) loadingTables.value = false;
   }
 }
 
-async function loadTgtDatabases() {
+async function loadTgtDatabases(preferredDb?: string) {
+  const seq = ++tgtDbLoadSeq;
   tgtDbs.value = [];
   tgtDb.value = "";
   if (!tgtConnId.value) return;
   try {
-    tgtDbs.value = await api.listDatabases(tgtConnId.value);
+    const list = await api.listDatabases(tgtConnId.value);
+    if (seq !== tgtDbLoadSeq) return;
+    tgtDbs.value = list;
     const conn = sqlConnections.value.find((c) => c.id === tgtConnId.value);
-    tgtDb.value = conn?.database && tgtDbs.value.includes(conn.database) ? conn.database : (tgtDbs.value[0] ?? "");
+    if (preferredDb && (list.includes(preferredDb) || list.length === 0)) {
+      tgtDb.value = preferredDb;
+    } else {
+      tgtDb.value = conn?.database && list.includes(conn.database) ? conn.database : (list[0] ?? "");
+    }
   } catch {
+    if (seq !== tgtDbLoadSeq) return;
     tgtDbs.value = [];
+    if (preferredDb) tgtDb.value = preferredDb;
   }
 }
 
@@ -285,18 +330,6 @@ watch(
     errorMsg.value = null;
     runResult.value = null;
     allowProdDestructive.value = false;
-    if (!srcConnId.value) {
-      srcConnId.value = props.initialConnectionId || sqlConnections.value[0]?.id || "";
-    }
-    if (!tgtConnId.value) {
-      tgtConnId.value = sqlConnections.value[0]?.id || "";
-    }
-    if (!backupConfig.value.connectionId) {
-      backupConfig.value.connectionId = props.initialConnectionId || sqlConnections.value[0]?.id || "";
-    }
-    if (!dumpConfig.value.connectionId) {
-      dumpConfig.value.connectionId = props.initialConnectionId || sqlConnections.value[0]?.id || "";
-    }
     if (props.draftJob) {
       void applyConfigToEditor(props.draftJob.kind, props.draftJob.config);
       editingTaskId.value = null;
@@ -304,9 +337,23 @@ watch(
       taskDesc.value = "";
       saveTaskOpen.value = true;
       mainTab.value = "tools";
+    } else {
+      if (!srcConnId.value) {
+        srcConnId.value = props.initialConnectionId || sqlConnections.value[0]?.id || "";
+      }
+      if (!tgtConnId.value) {
+        tgtConnId.value = sqlConnections.value[0]?.id || "";
+      }
+      if (!backupConfig.value.connectionId) {
+        backupConfig.value.connectionId = props.initialConnectionId || sqlConnections.value[0]?.id || "";
+      }
+      if (!dumpConfig.value.connectionId) {
+        dumpConfig.value.connectionId = props.initialConnectionId || sqlConnections.value[0]?.id || "";
+      }
     }
     void refreshTasksAndLists();
   },
+  { immediate: true },
 );
 
 watch(srcConnId, () => {
@@ -371,7 +418,20 @@ function buildCurrentConfig(): Record<string, unknown> {
     };
   }
   if (activeTool.value === "import") {
+    if (importMode.value === "sql") {
+      return {
+        importMode: "sql",
+        filePath: importFilePath.value.trim(),
+        targetConnectionId: tgtConnId.value,
+        targetDatabase: tgtDb.value || undefined,
+        disableForeignKeys: sqlImportDisableFk.value,
+        continueOnError: sqlImportContinueOnError.value,
+        allowDestructive: allowProdDestructive.value,
+        mode: execMode.value,
+      };
+    }
     return {
+      importMode: "excel",
       filePath: importFilePath.value.trim(),
       targetConnectionId: tgtConnId.value,
       targetDatabase: tgtDb.value || undefined,
@@ -450,6 +510,16 @@ async function runActiveTool() {
         createTable: dumpConfig.value.includeSchema,
         mode: execMode.value,
       });
+    } else if (importMode.value === "sql") {
+      res = await api.runSqlImport({
+        connectionId: tgtConnId.value,
+        database: tgtDb.value || undefined,
+        filePath: importFilePath.value.trim(),
+        continueOnError: sqlImportContinueOnError.value,
+        disableForeignKeys: sqlImportDisableFk.value,
+        allowDestructive: allowProdDestructive.value,
+        mode: execMode.value,
+      });
     } else {
       const created = await api.createTask({
         name: `Quick Import ${importTargetTable.value || "table"}`,
@@ -516,22 +586,35 @@ async function saveCurrentAsTask() {
   }
 }
 
+function buildBackupDraft(base: BackupDumpConfig, c: Record<string, unknown>): BackupDumpConfig {
+  const { database: singularDb, tables: singularTables, ...rest } = c;
+  const next: BackupDumpConfig = { ...base, ...(rest as Partial<BackupDumpConfig>) };
+  if (Array.isArray(c.databases) && c.databases.length > 0) {
+    next.databases = c.databases as BackupDumpConfig["databases"];
+  } else if (typeof singularDb === "string" && singularDb) {
+    const tbls = Array.isArray(singularTables) ? singularTables.map(String) : [];
+    next.databases = [{ database: singularDb, allTables: tbls.length === 0, tables: tbls }];
+  } else {
+    next.databases = [];
+  }
+  return next;
+}
+
 async function applyConfigToEditor(kind: TaskKind, c: Record<string, unknown>) {
   hydrating.value = true;
   try {
     activeTool.value = kind;
     const nextSrc = c.sourceConnectionId ? String(c.sourceConnectionId) : c.connectionId ? String(c.connectionId) : "";
+    const nextSrcDb = c.sourceDatabase ? String(c.sourceDatabase) : c.database ? String(c.database) : "";
     if (nextSrc) {
       srcConnId.value = nextSrc;
-      await loadSrcDatabases();
+      await loadSrcDatabases(nextSrcDb || undefined);
+    } else if (nextSrcDb) {
+      srcDb.value = nextSrcDb;
     }
     if (c.targetConnectionId) {
       tgtConnId.value = String(c.targetConnectionId);
-      await loadTgtDatabases();
-    }
-    const nextSrcDb = c.sourceDatabase ? String(c.sourceDatabase) : c.database ? String(c.database) : "";
-    if (nextSrcDb) {
-      srcDb.value = nextSrcDb;
+      await loadTgtDatabases(c.targetDatabase ? String(c.targetDatabase) : undefined);
     }
     if (nextSrc || nextSrcDb) {
       await loadSrcTables();
@@ -543,23 +626,33 @@ async function applyConfigToEditor(kind: TaskKind, c: Record<string, unknown>) {
     if (typeof c.disableForeignKeys === "boolean") transferDisableFk.value = c.disableForeignKeys;
     if (typeof c.disableUniqueChecks === "boolean") transferDisableUnique.value = c.disableUniqueChecks;
     if (typeof c.insertIgnore === "boolean") transferInsertIgnore.value = c.insertIgnore;
-    if (Array.isArray(c.tables)) selectedTables.value = c.tables.map(String);
+    selectedTables.value = Array.isArray(c.tables) ? c.tables.map(String) : [];
     if (kind === "export") {
       if (c.outputPath) exportOutputPath.value = String(c.outputPath);
       if (c.format) exportFormat.value = String(c.format) as "csv" | "json" | "xlsx" | "sql";
-      if (typeof c.sql === "string") exportSql.value = c.sql;
+      exportSql.value = typeof c.sql === "string" ? c.sql : "";
       if (typeof c.includeHeaders === "boolean") exportIncludeHeaders.value = c.includeHeaders;
     }
     if (kind === "import") {
-      if (c.filePath) importFilePath.value = String(c.filePath);
+      const fp = c.filePath ? String(c.filePath) : "";
+      importFilePath.value = fp;
+      if (c.importMode === "sql" || /\.(sql|gz|zip)$/i.test(fp)) {
+        importMode.value = "sql";
+      } else if (c.importMode === "excel" || c.targetTable) {
+        importMode.value = "excel";
+      } else {
+        importMode.value = "sql";
+      }
+      if (typeof c.disableForeignKeys === "boolean") sqlImportDisableFk.value = c.disableForeignKeys;
+      if (typeof c.continueOnError === "boolean") sqlImportContinueOnError.value = c.continueOnError;
       if (c.targetTable) importTargetTable.value = String(c.targetTable);
       if (typeof c.autoIdPk === "boolean") importAutoIdPk.value = c.autoIdPk;
     }
     if (kind === "backup") {
-      backupConfig.value = { ...backupConfig.value, ...(c as Partial<BackupDumpConfig>) };
+      backupConfig.value = buildBackupDraft(backupConfig.value, c);
     }
     if (kind === "dump") {
-      dumpConfig.value = { ...dumpConfig.value, ...(c as Partial<BackupDumpConfig>) };
+      dumpConfig.value = buildBackupDraft(dumpConfig.value, c);
     }
   } finally {
     await nextTick();
@@ -952,11 +1045,34 @@ function taskTitle(taskId: string): string {
 
             <!-- IMPORT OPTIONS -->
             <template v-else-if="activeTool === 'import'">
-              <div class="flex items-center justify-between p-2.5 rounded-lg border dbn-border dbn-elevated">
-                <span class="dbn-muted">Configure an automated Excel/CSV import task, or open the interactive Excel Wizard.</span>
-                <button type="button" class="px-2.5 py-1 rounded border dbn-border dbn-panel font-medium" @click="emit('open-import-dialog')">
+              <div class="flex items-center justify-between gap-2 p-2 rounded-lg border dbn-border dbn-elevated">
+                <div class="inline-flex rounded border dbn-border overflow-hidden">
+                  <button
+                    type="button"
+                    class="px-2.5 py-1 text-xs font-medium"
+                    :class="importMode === 'sql' ? 'dbn-accent-active' : 'dbn-muted dbn-hover'"
+                    @click="importMode = 'sql'"
+                  >
+                    SQL File / Restore
+                  </button>
+                  <button
+                    type="button"
+                    class="px-2.5 py-1 text-xs font-medium border-l dbn-border"
+                    :class="importMode === 'excel' ? 'dbn-accent-active' : 'dbn-muted dbn-hover'"
+                    @click="importMode = 'excel'"
+                  >
+                    Excel / CSV Table
+                  </button>
+                </div>
+                <button
+                  v-if="importMode === 'excel'"
+                  type="button"
+                  class="px-2.5 py-1 rounded border dbn-border dbn-panel font-medium"
+                  @click="emit('open-import-dialog')"
+                >
                   Open Excel Wizard
                 </button>
+                <span v-else class="text-[11px] dbn-muted">Execute .sql, .sql.gz, or .zip dump directly</span>
               </div>
               <div class="grid grid-cols-2 gap-3">
                 <div>
@@ -968,21 +1084,53 @@ function taskTitle(taskId: string): string {
                   <AppSelect v-model="tgtDb" :options="tgtDbOptions" />
                 </div>
               </div>
-              <div class="grid grid-cols-3 gap-3">
+              <template v-if="importMode === 'sql'">
                 <div>
-                  <label class="block text-[11px] dbn-muted mb-1">Source File Path (.xlsx / .csv)</label>
-                  <input v-model="importFilePath" type="text" placeholder="D:\data\file.xlsx" class="w-full px-2.5 py-1.5 rounded border dbn-border dbn-input font-mono" />
+                  <label class="block text-[11px] dbn-muted mb-1">SQL / Backup File Path (.sql, .sql.gz, .zip)</label>
+                  <div class="flex items-center gap-1.5">
+                    <input v-model="importFilePath" type="text" placeholder="D:\backups\dump.sql" class="flex-1 min-w-0 px-2.5 py-1.5 rounded border dbn-border dbn-input font-mono" />
+                    <button
+                      v-if="hasDesktopFilePicker"
+                      type="button"
+                      class="px-2.5 py-1.5 rounded border dbn-border dbn-elevated dbn-hover flex-shrink-0"
+                      @click="browseImportFile"
+                    >
+                      Browse
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <label class="block text-[11px] dbn-muted mb-1">Target Table Name</label>
-                  <input v-model="importTargetTable" type="text" placeholder="imported_data" class="w-full px-2.5 py-1.5 rounded border dbn-border dbn-input font-mono" />
+                <div class="flex flex-wrap items-center gap-4">
+                  <AppCheckbox v-model="sqlImportDisableFk" label="Disable foreign key checks during import" />
+                  <AppCheckbox v-model="sqlImportContinueOnError" label="Continue on statement error" />
                 </div>
-                <div>
-                  <label class="block text-[11px] dbn-muted mb-1">Strategy</label>
-                  <AppSelect v-model="transferStrategy" :options="strategyOptions" />
+              </template>
+              <template v-else>
+                <div class="grid grid-cols-3 gap-3">
+                  <div>
+                    <label class="block text-[11px] dbn-muted mb-1">Source File Path (.xlsx / .csv)</label>
+                    <div class="flex items-center gap-1.5">
+                      <input v-model="importFilePath" type="text" placeholder="D:\data\file.xlsx" class="flex-1 min-w-0 px-2.5 py-1.5 rounded border dbn-border dbn-input font-mono" />
+                      <button
+                        v-if="hasDesktopFilePicker"
+                        type="button"
+                        class="px-2.5 py-1.5 rounded border dbn-border dbn-elevated dbn-hover flex-shrink-0"
+                        @click="browseImportFile"
+                      >
+                        Browse
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] dbn-muted mb-1">Target Table Name</label>
+                    <input v-model="importTargetTable" type="text" placeholder="imported_data" class="w-full px-2.5 py-1.5 rounded border dbn-border dbn-input font-mono" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] dbn-muted mb-1">Strategy</label>
+                    <AppSelect v-model="transferStrategy" :options="strategyOptions" />
+                  </div>
                 </div>
-              </div>
-              <AppCheckbox v-model="importAutoIdPk" label="Auto-generate primary key (id)" />
+                <AppCheckbox v-model="importAutoIdPk" label="Auto-generate primary key (id)" />
+              </template>
             </template>
 
             <!-- BACKUP & DUMP OPTIONS -->

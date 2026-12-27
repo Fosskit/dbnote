@@ -31,7 +31,7 @@ _job_manager = JobManager(data_dir=DATA_DIR)
 
 
 def _require_conn(connection_id: str) -> ConnectionConfig:
-    conn = _conn_store.get_connection(connection_id)
+    conn = _conn_store.get_connection_with_secret(connection_id)
     if not conn:
         raise HTTPException(status_code=404, detail="Connection not found")
     return conn

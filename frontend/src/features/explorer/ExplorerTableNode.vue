@@ -20,7 +20,10 @@ const emit = defineEmits<{
   (e: "toggle-expand"): void;
   (e: "open-details", subTab: "columns" | "indexes" | "fks" | "triggers" | "ddl"): void;
   (e: "context-menu-table", ev: MouseEvent): void;
-  (e: "context-menu-column", payload: { ev: MouseEvent; column: string }): void;
+  (e: "context-menu-column", payload: { ev: MouseEvent; column: string; dataType?: string; nullable?: boolean }): void;
+  (e: "context-menu-index", payload: { ev: MouseEvent; indexName: string }): void;
+  (e: "context-menu-fk", payload: { ev: MouseEvent; fkName: string }): void;
+  (e: "context-menu-trigger", payload: { ev: MouseEvent; triggerName: string }): void;
 }>();
 
 const openSections = reactive<Record<string, boolean>>({
@@ -42,10 +45,10 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
     data-nav-item
     tabindex="-1"
     :data-nav-active="active ? 'true' : undefined"
-    class="group flex items-center justify-between h-6 px-1.5 rounded border border-transparent cursor-pointer transition-colors"
+    class="group flex items-center justify-between h-6 px-1.5 rounded border border-transparent cursor-pointer"
     :class="active ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
     @click="emit('open-table')"
-    @contextmenu.prevent="emit('context-menu-table', $event)"
+    @contextmenu.prevent.stop="emit('context-menu-table', $event)"
   >
     <span class="flex items-center gap-1.5 min-w-0 truncate">
       <button
@@ -104,7 +107,7 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
             v-for="col in details.columns"
             :key="col.name"
             class="flex items-center justify-between px-1.5 py-0.5 text-[11px] dbn-muted cursor-pointer hover:opacity-100"
-            @contextmenu.prevent="emit('context-menu-column', { ev: $event, column: col.name })"
+            @contextmenu.prevent.stop="emit('context-menu-column', { ev: $event, column: col.name, dataType: col.dataType, nullable: col.nullable })"
           >
             <span class="flex items-center gap-1 truncate">
               <AppIcon v-if="col.primaryKey" name="key" size-class="w-2.5 h-2.5 dbn-text-warning flex-shrink-0" />
@@ -145,6 +148,7 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
             :key="idx.name"
             class="flex items-center justify-between px-1.5 py-0.5 text-[11px] dbn-muted cursor-pointer hover:opacity-100"
             @click="emit('open-details', 'indexes')"
+            @contextmenu.prevent.stop="emit('context-menu-index', { ev: $event, indexName: idx.name })"
           >
             <span class="truncate">{{ idx.name }}</span>
             <span class="font-mono text-[11px] opacity-75 ml-2 truncate">{{ idx.columns.join(", ") }}</span>
@@ -182,6 +186,7 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
             :key="fk.name"
             class="flex items-center justify-between px-1.5 py-0.5 text-[11px] dbn-muted cursor-pointer hover:opacity-100"
             @click="emit('open-details', 'fks')"
+            @contextmenu.prevent.stop="emit('context-menu-fk', { ev: $event, fkName: fk.name })"
           >
             <span class="truncate">{{ fk.column }} → {{ fk.referencedTable }}</span>
           </div>
@@ -218,6 +223,7 @@ function toggleSection(sec: "columns" | "indexes" | "fks" | "triggers") {
             :key="trg.name"
             class="flex items-center justify-between px-1.5 py-0.5 text-[11px] dbn-muted cursor-pointer hover:opacity-100"
             @click="emit('open-details', 'triggers')"
+            @contextmenu.prevent.stop="emit('context-menu-trigger', { ev: $event, triggerName: trg.name })"
           >
             <span class="truncate">{{ trg.name }}</span>
             <span class="font-mono text-[11px] opacity-75 ml-2">{{ trg.timing }} {{ trg.event }}</span>

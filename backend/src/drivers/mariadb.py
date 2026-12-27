@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable, Iterable
 
 from drivers.base import (
     DriverNotInstalledError,
@@ -39,7 +39,13 @@ class MariaDbDriver:
     def __init__(self, config: ConnectionConfig) -> None:
         self._config = config
 
-    def _connect(self, database_override: str | None = None):
+    def _connect(
+        self,
+        database_override: str | None = None,
+        *,
+        autocommit: bool = True,
+        multi_statements: bool = False,
+    ):
         try:
             import pymysql
         except ImportError as exc:
@@ -49,16 +55,21 @@ class MariaDbDriver:
 
         ssl_cfg = {"check_hostname": self._config.ssl_verify} if self._config.ssl else None
         db_name = database_override if database_override is not None else (self._config.database or None)
-        return pymysql.connect(
-            host=self._config.host or "127.0.0.1",
-            port=self._config.port or 3306,
-            user=self._config.username or "root",
-            password=self._config.password or "",
-            database=db_name or None,
-            ssl=ssl_cfg,
-            connect_timeout=10,
-            autocommit=True,
-        )
+        kwargs: dict[str, Any] = {
+            "host": self._config.host or "127.0.0.1",
+            "port": self._config.port or 3306,
+            "user": self._config.username or "root",
+            "password": self._config.password or "",
+            "database": db_name or None,
+            "ssl": ssl_cfg,
+            "connect_timeout": 10,
+            "autocommit": autocommit,
+        }
+        if multi_statements:
+            from pymysql.constants import CLIENT
+
+            kwargs["client_flag"] = CLIENT.MULTI_STATEMENTS
+        return pymysql.connect(**kwargs)
 
     def _execute_sync(self, sql: str, query_id: str | None = None) -> tuple[list[str], list[list[Any]], int, str | None]:
         started = time.perf_counter()
@@ -206,8 +217,136 @@ class MariaDbDriver:
                 raise
         return TableMutationResult(inserted=inserted, updated=updated, deleted=deleted)
 
+    def _execute_script_stream_sync(
+        self,
+        statements: Iterable[str],
+        *,
+        disable_foreign_keys: bool = True,
+        continue_on_error: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> tuple[int, int]:
+        executed = 0
+        errors = 0
+
+        def _drain_results(cursor: Any) -> None:
+            if cursor.description:
+                cursor.fetchall()
+            while cursor.nextset():
+                if cursor.description:
+                    cursor.fetchall()
+
+        with self._connect(autocommit=False, multi_statements=not continue_on_error) as conn, conn.cursor() as cursor:
+            if disable_foreign_keys:
+                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+                cursor.execute("SET UNIQUE_CHECKS = 0")
+            try:
+                if continue_on_error:
+                    for idx, stmt in enumerate(statements, start=1):
+                        if is_cancelled and is_cancelled():
+                            raise RuntimeError("Cancelled by user.")
+                        try:
+                            cursor.execute(stmt)
+                            _drain_results(cursor)
+                            executed += 1
+                        except Exception:
+                            errors += 1
+                        if idx % 25 == 0:
+                            if on_progress:
+                                on_progress(executed)
+                            if idx % 2000 == 0:
+                                conn.commit()
+                    conn.commit()
+                    return executed, errors
+
+                batch: list[str] = []
+                batch_bytes = 0
+                batch_start = 1
+                last_commit = 0
+                max_batch_bytes = 512 * 1024
+                max_batch_stmts = 200
+
+                def _flush_batch() -> None:
+                    nonlocal executed, last_commit
+                    if not batch:
+                        return
+                    payload = ";\n".join(batch)
+                    try:
+                        cursor.execute(payload)
+                        _drain_results(cursor)
+                    except Exception as exc:
+                        conn.rollback()
+                        raise RuntimeError(f"Statement #{batch_start} failed: {exc}") from exc
+                    executed += len(batch)
+                    batch.clear()
+                    if executed - last_commit >= 2000:
+                        conn.commit()
+                        last_commit = executed
+                    if on_progress:
+                        on_progress(executed)
+
+                for idx, stmt in enumerate(statements, start=1):
+                    if is_cancelled and is_cancelled():
+                        conn.rollback()
+                        raise RuntimeError("Cancelled by user.")
+                    if ";" in stmt:
+                        _flush_batch()
+                        try:
+                            cursor.execute(stmt)
+                            _drain_results(cursor)
+                        except Exception as exc:
+                            conn.rollback()
+                            raise RuntimeError(f"Statement #{idx} failed: {exc}") from exc
+                        executed += 1
+                        if on_progress:
+                            on_progress(executed)
+                        continue
+                    if not batch:
+                        batch_start = idx
+                        batch_bytes = 0
+                    batch.append(stmt)
+                    batch_bytes += len(stmt) + 2
+                    if len(batch) >= max_batch_stmts or batch_bytes >= max_batch_bytes:
+                        _flush_batch()
+
+                _flush_batch()
+                conn.commit()
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                raise
+            finally:
+                if disable_foreign_keys:
+                    try:
+                        cursor.execute("SET UNIQUE_CHECKS = 1")
+                        cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
+                        conn.commit()
+                    except Exception:
+                        pass
+        return executed, errors
+
     async def execute(self, sql: str, query_id: str | None = None) -> tuple[list[str], list[list[Any]], int, str | None]:
         return await asyncio.to_thread(self._execute_sync, sql, query_id)
+
+    async def execute_script_stream(
+        self,
+        statements: Iterable[str],
+        *,
+        disable_foreign_keys: bool = True,
+        continue_on_error: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> tuple[int, int]:
+        return await asyncio.to_thread(
+            self._execute_script_stream_sync,
+            statements,
+            disable_foreign_keys=disable_foreign_keys,
+            continue_on_error=continue_on_error,
+            is_cancelled=is_cancelled,
+            on_progress=on_progress,
+        )
 
     async def list_databases(self) -> list[str]:
         return await asyncio.to_thread(self._list_databases_sync)

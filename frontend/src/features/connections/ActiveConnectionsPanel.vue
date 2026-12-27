@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { Power, RefreshCw, ShieldAlert, Square } from "lucide-vue-next";
+import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
-import { api, type ActiveConnectionsSnapshot, type ActiveSessionEntry } from "@/lib/api";
+import { markDisconnected } from "@/composables/useConnectionState";
+import { api, type ActiveConnectionsSnapshot, type ActiveSessionEntry, type ConnectionPoolSummary } from "@/lib/api";
+
+const emit = defineEmits<{
+  (e: "disconnected", connectionId: string): void;
+  (e: "tx-rolled-back", connectionId: string): void;
+}>();
 
 const snapshot = ref<ActiveConnectionsSnapshot>({
   maxConcurrentPerConnection: 4,
@@ -29,14 +36,19 @@ async function refresh() {
 async function cancelSession(session: ActiveSessionEntry) {
   if (session.kind === "operation" && session.queryId) {
     await api.cancelQuery(session.queryId).catch(() => undefined);
+  } else if (session.kind === "transaction") {
+    await api.rollbackTx(session.connectionId).catch(() => undefined);
+    emit("tx-rolled-back", session.connectionId);
   } else {
-    await api.disconnectConnection(session.connectionId).catch(() => undefined);
+    await disconnectConnection(session.connectionId);
   }
   await refresh();
 }
 
 async function disconnectConnection(connectionId: string) {
   await api.disconnectConnection(connectionId).catch(() => undefined);
+  markDisconnected(connectionId);
+  emit("disconnected", connectionId);
   await refresh();
 }
 
@@ -59,6 +71,87 @@ onBeforeUnmount(() => {
     pollTimer = null;
   }
 });
+
+const ctxMenu = reactive<{
+  open: boolean;
+  x: number;
+  y: number;
+  conn: ConnectionPoolSummary | null;
+  session: ActiveSessionEntry | null;
+  items: ContextMenuItem[];
+}>({ open: false, x: 0, y: 0, conn: null, session: null, items: [] });
+
+function openPanelMenu(ev: MouseEvent) {
+  ctxMenu.conn = null;
+  ctxMenu.session = null;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  ctxMenu.items = [{ id: "refresh", label: "Refresh Active Sessions", icon: "refresh" }];
+  ctxMenu.open = true;
+}
+
+function openConnMenu(ev: MouseEvent, conn: ConnectionPoolSummary) {
+  ctxMenu.conn = conn;
+  ctxMenu.session = null;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  ctxMenu.items = [
+    { id: "copy-conn-name", label: "Copy Connection Name", icon: "copy" },
+    { id: "refresh", label: "Refresh Sessions", icon: "refresh" },
+    { id: "div", label: "", divider: true },
+    { id: "disconnect", label: "Disconnect Connection", icon: "unlink", danger: true },
+  ];
+  ctxMenu.open = true;
+}
+
+function openSessionMenu(ev: MouseEvent, sess: ActiveSessionEntry) {
+  ctxMenu.conn = null;
+  ctxMenu.session = sess;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  const items: ContextMenuItem[] = [];
+  if (sess.kind === "operation" && sess.queryId) {
+    items.push({ id: "cancel-session", label: "Cancel Query", icon: "trash", danger: true });
+    items.push({ id: "div-act", label: "", divider: true });
+  } else if (sess.kind === "transaction") {
+    items.push({ id: "cancel-session", label: "Rollback & Close Transaction", icon: "shield", danger: true });
+    items.push({ id: "div-act", label: "", divider: true });
+  }
+  items.push({ id: "copy-conn-name", label: "Copy Connection Name", icon: "copy" });
+  if (sess.database) {
+    items.push({ id: "copy-db-name", label: "Copy Database Name", icon: "copy" });
+  }
+  items.push(
+    { id: "disconnect", label: "Disconnect Connection", icon: "unlink", danger: true },
+    { id: "refresh", label: "Refresh Sessions", icon: "refresh" },
+  );
+  ctxMenu.items = items;
+  ctxMenu.open = true;
+}
+
+async function onSelectContext(id: string) {
+  if (id === "refresh") {
+    await refresh();
+    return;
+  }
+  if (id === "copy-conn-name") {
+    const name = ctxMenu.conn?.connectionName ?? ctxMenu.session?.connectionName;
+    if (name) await navigator.clipboard?.writeText(name).catch(() => undefined);
+    return;
+  }
+  if (id === "copy-db-name" && ctxMenu.session?.database) {
+    await navigator.clipboard?.writeText(ctxMenu.session.database).catch(() => undefined);
+    return;
+  }
+  if (id === "cancel-session" && ctxMenu.session) {
+    await cancelSession(ctxMenu.session);
+    return;
+  }
+  if (id === "disconnect") {
+    const cid = ctxMenu.conn?.connectionId ?? ctxMenu.session?.connectionId;
+    if (cid) await disconnectConnection(cid);
+  }
+}
 
 defineExpose({ refresh });
 </script>
@@ -90,13 +183,14 @@ defineExpose({ refresh });
       {{ errorMsg }}
     </div>
 
-    <div class="flex-1 overflow-auto p-2 space-y-2.5">
+    <div class="flex-1 overflow-auto p-2 space-y-2.5" @contextmenu.prevent="openPanelMenu($event)">
       <!-- Per-connection concurrency strip (flat, no nested card borders) -->
       <div v-if="snapshot.connections.length > 0" class="flex flex-wrap items-center gap-x-4 gap-y-2 pb-2 border-b dbn-border">
         <div
           v-for="conn in snapshot.connections"
           :key="conn.connectionId"
           class="flex items-center gap-2.5 py-0.5"
+          @contextmenu.prevent.stop="openConnMenu($event, conn)"
         >
           <AppIcon name="server" size-class="w-3.5 h-3.5 dbn-text-info" />
           <div class="min-w-0">
@@ -136,6 +230,7 @@ defineExpose({ refresh });
               v-for="sess in snapshot.sessions"
               :key="sess.sessionId"
               class="border-b dbn-border last:border-b-0"
+              @contextmenu.prevent.stop="openSessionMenu($event, sess)"
             >
               <td class="px-2.5 py-1.5">
                 <div class="font-medium">{{ sess.connectionName }}</div>
@@ -190,5 +285,14 @@ defineExpose({ refresh });
         {{ snapshot.maxConcurrentPerConnection }} concurrent operations per server to prevent flooding.
       </div>
     </div>
+
+    <AppContextMenu
+      :open="ctxMenu.open"
+      :x="ctxMenu.x"
+      :y="ctxMenu.y"
+      :items="ctxMenu.items"
+      @close="ctxMenu.open = false"
+      @select="onSelectContext"
+    />
   </div>
 </template>

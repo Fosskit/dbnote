@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable, Iterable, Iterable
 
 from drivers.base import (
     DriverNotInstalledError,
@@ -157,6 +157,102 @@ class ClickHouseDriver:
             )
         finally:
             client.close()
+
+    def _execute_script_stream_sync(
+        self,
+        statements: Iterable[str],
+        *,
+        disable_foreign_keys: bool = True,
+        continue_on_error: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> tuple[int, int]:
+        executed = 0
+        errors = 0
+        client = self._client()
+        try:
+            for idx, stmt in enumerate(statements, start=1):
+                if is_cancelled and is_cancelled():
+                    raise RuntimeError("Cancelled by user.")
+                try:
+                    client.command(stmt)
+                    executed += 1
+                except Exception as exc:
+                    if continue_on_error:
+                        errors += 1
+                    else:
+                        raise RuntimeError(f"Statement #{idx} failed: {exc}") from exc
+                if on_progress and idx % 25 == 0:
+                    on_progress(executed)
+        finally:
+            client.close()
+        return executed, errors
+
+    async def execute_script_stream(
+        self,
+        statements: Iterable[str],
+        *,
+        disable_foreign_keys: bool = True,
+        continue_on_error: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> tuple[int, int]:
+        return await asyncio.to_thread(
+            self._execute_script_stream_sync,
+            statements,
+            disable_foreign_keys=disable_foreign_keys,
+            continue_on_error=continue_on_error,
+            is_cancelled=is_cancelled,
+            on_progress=on_progress,
+        )
+
+    def _execute_script_stream_sync(
+        self,
+        statements: Iterable[str],
+        *,
+        disable_foreign_keys: bool = True,
+        continue_on_error: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> tuple[int, int]:
+        executed = 0
+        errors = 0
+        client = self._client()
+        try:
+            for idx, stmt in enumerate(statements, start=1):
+                if is_cancelled and is_cancelled():
+                    raise RuntimeError("Cancelled by user.")
+                try:
+                    client.command(stmt)
+                    executed += 1
+                except Exception as exc:
+                    if continue_on_error:
+                        errors += 1
+                    else:
+                        raise RuntimeError(f"Statement #{idx} failed: {exc}") from exc
+                if on_progress and idx % 25 == 0:
+                    on_progress(executed)
+        finally:
+            client.close()
+        return executed, errors
+
+    async def execute_script_stream(
+        self,
+        statements: Iterable[str],
+        *,
+        disable_foreign_keys: bool = True,
+        continue_on_error: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> tuple[int, int]:
+        return await asyncio.to_thread(
+            self._execute_script_stream_sync,
+            statements,
+            disable_foreign_keys=disable_foreign_keys,
+            continue_on_error=continue_on_error,
+            is_cancelled=is_cancelled,
+            on_progress=on_progress,
+        )
 
     async def execute(self, sql: str, query_id: str | None = None) -> tuple[list[str], list[list[Any]], int, str | None]:
         return await asyncio.to_thread(self._execute_sync, sql, query_id)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { EditorState, EditorSelection, Compartment } from "@codemirror/state";
 import {
   EditorView,
@@ -30,6 +30,7 @@ import {
 import { linter, lintGutter, type Diagnostic } from "@codemirror/lint";
 import { sql, MySQL, SQLite, StandardSQL } from "@codemirror/lang-sql";
 import { Expand, RefreshCw, Sparkles, WrapText } from "lucide-vue-next";
+import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import { api, type DriverKind } from "@/lib/api";
 import { useTheme } from "@/composables/useTheme";
 import { createSqlEditorTheme } from "./sqlTheme";
@@ -674,6 +675,123 @@ function onHostClick(e: MouseEvent) {
   }
 }
 
+const editorMenu = reactive<{
+  open: boolean;
+  x: number;
+  y: number;
+  tableHit: { connectionId: string; database?: string; tableName: string } | null;
+  items: ContextMenuItem[];
+}>({ open: false, x: 0, y: 0, tableHit: null, items: [] });
+
+function openEditorMenu(ev: MouseEvent) {
+  if (!view) return;
+  const sel = view.state.selection.main;
+  const hasSel = sel.from !== sel.to;
+  const docText = view.state.doc.toString();
+  const hasContent = docText.trim().length > 0;
+  const clickPos = view.posAtCoords({ x: ev.clientX, y: ev.clientY }) ?? sel.head;
+  const hit = resolveTableAtPos(docText, clickPos);
+  editorMenu.tableHit = hit && props.connectionId
+    ? { connectionId: props.connectionId, database: hit.database, tableName: hit.tableName }
+    : null;
+  editorMenu.x = ev.clientX;
+  editorMenu.y = ev.clientY;
+
+  const items: ContextMenuItem[] = [];
+  if (editorMenu.tableHit) {
+    items.push(
+      { id: "open-table", label: `Open Table "${editorMenu.tableHit.tableName}"`, icon: "table" },
+      { id: "div-tbl", label: "", divider: true },
+    );
+  }
+  items.push(
+    {
+      id: "run-stmt",
+      label: hasSel ? "Run Selection" : "Run Current Statement",
+      icon: "play",
+      shortcut: "Ctrl+Enter",
+      disabled: !hasContent,
+    },
+    { id: "run-all", label: "Run All", icon: "play", disabled: !hasContent },
+    { id: "div-fmt", label: "", divider: true },
+    { id: "format", label: "Format SQL", icon: "edit", shortcut: "Shift+Alt+F", disabled: !hasContent },
+    { id: "toggle-comment", label: "Toggle Comment", icon: "query", shortcut: "Ctrl+/" },
+    { id: "select-stmt", label: "Select Current Statement", shortcut: "Ctrl+Shift+L", disabled: !hasContent },
+    { id: "expand-sel", label: "Expand Smart Selection", shortcut: "Alt+Up", disabled: !hasContent },
+    { id: "dup-line", label: "Duplicate Line", shortcut: "Shift+Alt+Down" },
+    { id: "div-edit", label: "", divider: true },
+    { id: "cut", label: "Cut", shortcut: "Ctrl+X", disabled: !hasSel },
+    { id: "copy", label: "Copy", icon: "copy", shortcut: "Ctrl+C" },
+    { id: "copy-stmt", label: "Copy Current Statement", icon: "copy", disabled: !hasContent },
+    { id: "paste", label: "Paste", shortcut: "Ctrl+V" },
+    { id: "select-all", label: "Select All", shortcut: "Ctrl+A", disabled: !hasContent },
+    { id: "div-find", label: "", divider: true },
+    { id: "find", label: "Find & Replace...", icon: "search", shortcut: "Ctrl+F" },
+  );
+  if (props.connectionId && props.driver !== "redis") {
+    items.push({ id: "refresh-schema", label: "Refresh Schema Cache", icon: "refresh" });
+  }
+  editorMenu.items = items;
+  editorMenu.open = true;
+}
+
+async function onSelectEditorMenu(id: string) {
+  if (!view) return;
+  const sel = view.state.selection.main;
+  const docText = view.state.doc.toString();
+
+  if (id === "open-table" && editorMenu.tableHit) {
+    emit("openTable", editorMenu.tableHit);
+  } else if (id === "run-stmt") {
+    runAtCursorOrSelection();
+  } else if (id === "run-all") {
+    emit("run", docText);
+  } else if (id === "format") {
+    await handleFormat();
+  } else if (id === "toggle-comment") {
+    handleToggleComment();
+  } else if (id === "select-stmt") {
+    handleSelectStatement();
+  } else if (id === "expand-sel") {
+    handleSmartExpand();
+  } else if (id === "dup-line") {
+    handleDuplicateLine();
+  } else if (id === "cut" && sel.from !== sel.to) {
+    const text = docText.slice(sel.from, sel.to);
+    await navigator.clipboard?.writeText(text).catch(() => undefined);
+    view.dispatch({ changes: { from: sel.from, to: sel.to, insert: "" } });
+    view.focus();
+  } else if (id === "copy") {
+    if (sel.from !== sel.to) {
+      await navigator.clipboard?.writeText(docText.slice(sel.from, sel.to)).catch(() => undefined);
+    } else {
+      copyLineIfNoSelection(view);
+    }
+  } else if (id === "copy-stmt") {
+    const range = statementRangeAtCursor(docText, sel.head);
+    const stmt = docText.slice(range.from, range.to).trim();
+    if (stmt) await navigator.clipboard?.writeText(stmt).catch(() => undefined);
+  } else if (id === "paste") {
+    try {
+      const clip = await navigator.clipboard.readText();
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: clip },
+        selection: EditorSelection.cursor(sel.from + clip.length),
+      });
+      view.focus();
+    } catch {
+      // Clipboard read permission denied
+    }
+  } else if (id === "select-all") {
+    view.dispatch({ selection: { anchor: 0, head: docText.length } });
+    view.focus();
+  } else if (id === "find") {
+    openFind(true);
+  } else if (id === "refresh-schema") {
+    await refreshSchemaCache();
+  }
+}
+
 defineExpose({
   format: handleFormat,
   runAtCursor: runAtCursorOrSelection,
@@ -773,6 +891,16 @@ defineExpose({
       :class="ctrlHoverTable ? 'cursor-pointer' : 'cursor-text'"
       :style="{ minHeight }"
       @click="onHostClick"
+      @contextmenu.prevent.stop="openEditorMenu($event)"
+    />
+
+    <AppContextMenu
+      :open="editorMenu.open"
+      :x="editorMenu.x"
+      :y="editorMenu.y"
+      :items="editorMenu.items"
+      @close="editorMenu.open = false"
+      @select="onSelectEditorMenu"
     />
   </div>
 </template>

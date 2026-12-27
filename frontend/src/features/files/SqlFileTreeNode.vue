@@ -26,7 +26,7 @@ const emit = defineEmits<{
       tabindex="-1"
       class="group flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
       @click="emit('toggle-dir', node.path)"
-      @contextmenu.prevent="emit('context-menu', { event: $event, node })"
+      @contextmenu.prevent.stop="emit('context-menu', { event: $event, node })"
     >
       <span class="flex items-center gap-1.5 truncate">
         <ChevronDown
@@ -82,7 +82,7 @@ const emit = defineEmits<{
     tabindex="-1"
     class="group flex items-center justify-between px-1.5 py-1 pl-5 rounded hover:opacity-85 cursor-pointer"
     @click="emit('open-file', node.path)"
-    @contextmenu.prevent="emit('context-menu', { event: $event, node })"
+    @contextmenu.prevent.stop="emit('context-menu', { event: $event, node })"
   >
     <span class="flex items-center gap-1.5 truncate">
       <AppIcon name="file" size-class="w-3.5 h-3.5 text-blue-400 flex-shrink-0" />

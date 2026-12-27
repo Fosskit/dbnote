@@ -486,7 +486,7 @@ export interface TransferResult {
 
 export interface BackgroundJob {
   id: string;
-  kind: "transfer" | "excel_import" | "query" | "export" | "backup" | "dump" | "task_list";
+  kind: "transfer" | "excel_import" | "sql_import" | "query" | "export" | "backup" | "dump" | "task_list";
   title: string;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
   progress: number;
@@ -720,6 +720,8 @@ export const api = {
     request<ToolRunResult>("/tools/backup", { method: "POST", body: JSON.stringify(payload) }),
   runDumpTool: (payload: DumpToolRequest) =>
     request<ToolRunResult>("/tools/dump", { method: "POST", body: JSON.stringify(payload) }),
+  runSqlImport: (payload: SqlImportRequest) =>
+    request<ToolRunResult>("/tools/sql-import", { method: "POST", body: JSON.stringify(payload) }),
 
   listTasks: () => request<SavedTask[]>("/tasks"),
   createTask: (payload: SavedTaskCreate) =>
@@ -963,5 +965,15 @@ export interface DumpToolRequest {
   disableForeignKeys?: boolean;
   singleTransaction?: boolean;
   lockTables?: boolean;
+  mode?: ExecutionMode;
+}
+
+export interface SqlImportRequest {
+  connectionId: string;
+  database?: string;
+  filePath: string;
+  continueOnError?: boolean;
+  disableForeignKeys?: boolean;
+  allowDestructive?: boolean;
   mode?: ExecutionMode;
 }

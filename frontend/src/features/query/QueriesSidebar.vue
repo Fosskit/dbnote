@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight } from "lucide-vue-next";
 import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppIcon from "@/components/ui/AppIcon.vue";
 import { handleListKeydown } from "@/composables/useListKeyNav";
+import { confirmAction } from "@/composables/useConfirm";
 import type { ConnectionConfig, SavedQuery } from "@/lib/api";
 
 const props = defineProps<{
@@ -38,6 +39,23 @@ const ctxMenu = reactive<{
   items: ContextMenuItem[];
 }>({ open: false, x: 0, y: 0, query: null, items: [] });
 
+function openPanelMenu(ev: MouseEvent) {
+  ctxMenu.query = null;
+  ctxMenu.x = ev.clientX;
+  ctxMenu.y = ev.clientY;
+  const items: ContextMenuItem[] = [
+    { id: "new-query", label: "New Query", icon: "plus" },
+    { id: "div-panel", label: "", divider: true },
+    { id: "expand-all", label: "Expand All", icon: "folder" },
+    { id: "collapse-all", label: "Collapse All", icon: "folder" },
+  ];
+  if (search.value.trim()) {
+    items.push({ id: "clear-search", label: "Clear Search", icon: "filter" });
+  }
+  ctxMenu.items = items;
+  ctxMenu.open = true;
+}
+
 function openGroupMenu(ev: MouseEvent) {
   ctxMenu.query = null;
   ctxMenu.x = ev.clientX;
@@ -52,11 +70,23 @@ function openQueryMenu(ev: MouseEvent, q: SavedQuery) {
   ctxMenu.y = ev.clientY;
   ctxMenu.items = [
     { id: "open", label: "Open Query", icon: "query" },
-    { id: "copy-sql", label: "Copy SQL", icon: "edit" },
+    { id: "copy-sql", label: "Copy SQL", icon: "copy" },
+    { id: "copy-title", label: "Copy Title", icon: "copy" },
     { id: "div", label: "", divider: true },
     { id: "delete", label: "Delete Query", icon: "trash", danger: true },
   ];
   ctxMenu.open = true;
+}
+
+async function requestDeleteQuery(q: SavedQuery) {
+  const ok = await confirmAction({
+    title: "Delete Saved Query",
+    message: `Delete query "${q.title}"? This cannot be undone.`,
+    confirmLabel: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
+  emit("delete-query", q.id);
 }
 
 async function onSelectContext(id: string) {
@@ -64,11 +94,24 @@ async function onSelectContext(id: string) {
     emit("new-query");
     return;
   }
+  if (id === "expand-all") {
+    for (const grp of groupedQueries.value) expandedGroups[grp.key] = true;
+    return;
+  }
+  if (id === "collapse-all") {
+    for (const grp of groupedQueries.value) expandedGroups[grp.key] = false;
+    return;
+  }
+  if (id === "clear-search") {
+    search.value = "";
+    return;
+  }
   const q = ctxMenu.query;
   if (!q) return;
   if (id === "open") emit("open-query", q);
   else if (id === "copy-sql") await navigator.clipboard?.writeText(q.sql).catch(() => undefined);
-  else if (id === "delete") emit("delete-query", q.id);
+  else if (id === "copy-title") await navigator.clipboard?.writeText(q.title).catch(() => undefined);
+  else if (id === "delete") await requestDeleteQuery(q);
 }
 
 const filteredQueries = computed(() => {
@@ -117,6 +160,7 @@ const groupedQueries = computed(() => {
       tabindex="0"
       class="flex-1 overflow-y-auto p-1.5 space-y-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--dbn-accent)]"
       @keydown="handleListKeydown($event, listRef)"
+      @contextmenu.prevent="openPanelMenu($event)"
     >
       <div v-for="grp in groupedQueries" :key="grp.key" class="space-y-0.5">
         <div
@@ -124,7 +168,7 @@ const groupedQueries = computed(() => {
           tabindex="-1"
           class="flex items-center justify-between px-1.5 py-1 rounded hover:opacity-85 cursor-pointer"
           @click="expandedGroups[grp.key] = !(expandedGroups[grp.key] ?? true)"
-          @contextmenu.prevent="openGroupMenu($event)"
+          @contextmenu.prevent.stop="openGroupMenu($event)"
         >
           <span class="flex items-center gap-1.5 font-medium truncate">
             <ChevronDown v-if="expandedGroups[grp.key] ?? true" class="w-3.5 h-3.5 dbn-muted" />
@@ -150,7 +194,7 @@ const groupedQueries = computed(() => {
             class="group flex items-center justify-between gap-1.5 px-2 py-1 rounded border border-transparent cursor-pointer"
             :class="activeQueryId === q.id ? 'dbn-accent-active font-medium' : 'hover:opacity-85'"
             @click="emit('open-query', q)"
-            @contextmenu.prevent="openQueryMenu($event, q)"
+            @contextmenu.prevent.stop="openQueryMenu($event, q)"
           >
             <span class="flex items-center gap-1.5 min-w-0">
               <AppIcon name="query" size-class="w-3.5 h-3.5 dbn-text-info flex-shrink-0" />
@@ -160,7 +204,7 @@ const groupedQueries = computed(() => {
               type="button"
               class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 dbn-muted hover:text-[var(--dbn-danger)] w-6 h-6 flex items-center justify-center rounded"
               title="Delete query"
-              @click.stop="emit('delete-query', q.id)"
+              @click.stop="requestDeleteQuery(q)"
             >
               <AppIcon name="trash" size-class="w-3 h-3" />
             </button>

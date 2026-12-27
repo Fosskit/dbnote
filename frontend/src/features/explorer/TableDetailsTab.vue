@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { onMounted, reactive, ref, watch } from "vue";
 import { Copy, KeyRound, Plus, RefreshCw, Shield, Table2, Trash2 } from "lucide-vue-next";
 import AppCheckbox from "@/components/ui/AppCheckbox.vue";
+import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import ProdConfirmDialog from "@/features/connections/ProdConfirmDialog.vue";
+import { confirmAction } from "@/composables/useConfirm";
 import { api, type TableDetails } from "@/lib/api";
 
 const props = defineProps<{
@@ -82,8 +84,8 @@ watch(() => props.initialSubTab, (t) => {
 });
 
 async function runAlter(payload: Parameters<typeof api.alterTable>[2], skipProdPrompt = false) {
+  const isDrop = payload.action.startsWith("drop_");
   if (!skipProdPrompt && props.environment === "prod") {
-    const isDrop = payload.action.startsWith("drop_");
     prodConfirm.value = {
       open: true,
       payload,
@@ -91,6 +93,23 @@ async function runAlter(payload: Parameters<typeof api.alterTable>[2], skipProdP
       risk: isDrop ? "destructive" : "write",
     };
     return;
+  }
+  if (isDrop && props.environment !== "prod") {
+    const labels: Record<string, { title: string; noun: string }> = {
+      drop_column: { title: "Drop Column", noun: "column" },
+      drop_index: { title: "Drop Index", noun: "index" },
+      drop_fk: { title: "Drop Foreign Key", noun: "foreign key" },
+      drop_trigger: { title: "Drop Trigger", noun: "trigger" },
+    };
+    const meta = labels[payload.action] ?? { title: "Drop Object", noun: "object" };
+    const targetName = payload.columnName || payload.indexName || payload.fkName || payload.triggerName || "";
+    const ok = await confirmAction({
+      title: meta.title,
+      message: `Drop ${meta.noun} "${targetName}" from table "${props.tableName}"? This cannot be undone.`,
+      confirmLabel: "Drop",
+      danger: true,
+    });
+    if (!ok) return;
   }
   errorMsg.value = null;
   lastSql.value = null;
@@ -152,10 +171,92 @@ function copyDdl() {
     void navigator.clipboard?.writeText(details.value.ddl).catch(() => undefined);
   }
 }
+
+const detailMenu = reactive<{
+  open: boolean;
+  x: number;
+  y: number;
+  kind: "col" | "idx" | "fk" | "trg" | "panel" | null;
+  name: string;
+  extra: string;
+  items: ContextMenuItem[];
+}>({ open: false, x: 0, y: 0, kind: null, name: "", extra: "", items: [] });
+
+function openRowMenu(ev: MouseEvent, kind: "col" | "idx" | "fk" | "trg", name: string, extra = "") {
+  detailMenu.kind = kind;
+  detailMenu.name = name;
+  detailMenu.extra = extra;
+  detailMenu.x = ev.clientX;
+  detailMenu.y = ev.clientY;
+  if (kind === "col") {
+    detailMenu.items = [
+      { id: "copy-name", label: "Copy Column Name", icon: "copy" },
+      { id: "copy-extra", label: "Copy Definition", icon: "copy" },
+      { id: "div", label: "", divider: true },
+      { id: "drop", label: "Drop Column", icon: "trash", danger: true },
+    ];
+  } else if (kind === "idx") {
+    detailMenu.items = [
+      { id: "copy-name", label: "Copy Index Name", icon: "copy" },
+      { id: "div", label: "", divider: true },
+      { id: "drop", label: "Drop Index", icon: "trash", danger: true },
+    ];
+  } else if (kind === "fk") {
+    detailMenu.items = [
+      { id: "copy-name", label: "Copy Constraint Name", icon: "copy" },
+      { id: "div", label: "", divider: true },
+      { id: "drop", label: "Drop Foreign Key", icon: "trash", danger: true },
+    ];
+  } else {
+    detailMenu.items = [
+      { id: "copy-name", label: "Copy Trigger Name", icon: "copy" },
+      { id: "copy-extra", label: "Copy Trigger Statement", icon: "copy" },
+      { id: "div", label: "", divider: true },
+      { id: "drop", label: "Drop Trigger", icon: "trash", danger: true },
+    ];
+  }
+  detailMenu.open = true;
+}
+
+function openPanelMenu(ev: MouseEvent) {
+  detailMenu.kind = "panel";
+  detailMenu.name = "";
+  detailMenu.extra = "";
+  detailMenu.x = ev.clientX;
+  detailMenu.y = ev.clientY;
+  const items: ContextMenuItem[] = [];
+  if (details.value?.ddl) {
+    items.push({ id: "copy-ddl", label: "Copy DDL", icon: "copy" });
+  }
+  items.push({ id: "refresh", label: "Refresh Details", icon: "refresh" });
+  detailMenu.items = items;
+  detailMenu.open = true;
+}
+
+async function onSelectDetailMenu(id: string) {
+  if (id === "refresh") {
+    await loadDetails();
+    return;
+  }
+  if (id === "copy-ddl") {
+    copyDdl();
+    return;
+  }
+  if (id === "copy-name" && detailMenu.name) {
+    await navigator.clipboard?.writeText(detailMenu.name).catch(() => undefined);
+  } else if (id === "copy-extra" && detailMenu.extra) {
+    await navigator.clipboard?.writeText(detailMenu.extra).catch(() => undefined);
+  } else if (id === "drop" && detailMenu.name) {
+    if (detailMenu.kind === "col") await runAlter({ action: "drop_column", columnName: detailMenu.name });
+    else if (detailMenu.kind === "idx") await runAlter({ action: "drop_index", indexName: detailMenu.name });
+    else if (detailMenu.kind === "fk") await runAlter({ action: "drop_fk", fkName: detailMenu.name });
+    else if (detailMenu.kind === "trg") await runAlter({ action: "drop_trigger", triggerName: detailMenu.name });
+  }
+}
 </script>
 
 <template>
-  <div class="flex flex-col h-full w-full overflow-hidden p-3 gap-3 text-xs">
+  <div class="flex flex-col h-full w-full overflow-hidden p-3 gap-3 text-xs" @contextmenu.prevent="openPanelMenu($event)">
     <!-- Top Header -->
     <div v-if="!hideHeader" class="flex items-center justify-between flex-wrap gap-2 pb-2 border-b dbn-border flex-shrink-0">
       <div class="flex items-center gap-1">
@@ -251,7 +352,12 @@ function copyDdl() {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="col in details?.columns ?? []" :key="col.name" class="border-b dbn-border last:border-b-0">
+            <tr
+              v-for="col in details?.columns ?? []"
+              :key="col.name"
+              class="border-b dbn-border last:border-b-0"
+              @contextmenu.prevent.stop="openRowMenu($event, 'col', col.name, `${col.name} ${col.dataType}${col.nullable ? '' : ' NOT NULL'}`)"
+            >
               <td class="px-3 py-1.5 font-semibold">{{ col.name }}</td>
               <td class="px-3 py-1.5">{{ col.dataType }}</td>
               <td class="px-3 py-1.5">{{ col.nullable ? "YES" : "NO" }}</td>
@@ -298,7 +404,12 @@ function copyDdl() {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="idx in details?.indexes ?? []" :key="idx.name" class="border-b dbn-border last:border-b-0">
+            <tr
+              v-for="idx in details?.indexes ?? []"
+              :key="idx.name"
+              class="border-b dbn-border last:border-b-0"
+              @contextmenu.prevent.stop="openRowMenu($event, 'idx', idx.name)"
+            >
               <td class="px-3 py-1.5 font-semibold">{{ idx.name }}</td>
               <td class="px-3 py-1.5">{{ idx.columns.join(", ") }}</td>
               <td class="px-3 py-1.5">{{ idx.unique ? "YES" : "NO" }}</td>
@@ -344,7 +455,12 @@ function copyDdl() {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="fk in details?.foreignKeys ?? []" :key="fk.name" class="border-b dbn-border last:border-b-0">
+            <tr
+              v-for="fk in details?.foreignKeys ?? []"
+              :key="fk.name"
+              class="border-b dbn-border last:border-b-0"
+              @contextmenu.prevent.stop="openRowMenu($event, 'fk', fk.name)"
+            >
               <td class="px-3 py-1.5 font-semibold">{{ fk.name }}</td>
               <td class="px-3 py-1.5">{{ fk.column }}</td>
               <td class="px-3 py-1.5">{{ fk.referencedTable }}.{{ fk.referencedColumn }}</td>
@@ -380,7 +496,12 @@ function copyDdl() {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="trg in details?.triggers ?? []" :key="trg.name" class="border-b dbn-border last:border-b-0">
+          <tr
+            v-for="trg in details?.triggers ?? []"
+            :key="trg.name"
+            class="border-b dbn-border last:border-b-0"
+            @contextmenu.prevent.stop="openRowMenu($event, 'trg', trg.name, trg.statement)"
+          >
             <td class="px-3 py-1.5 font-semibold">{{ trg.name }}</td>
             <td class="px-3 py-1.5">{{ trg.timing }} {{ trg.event }}</td>
             <td class="px-3 py-1.5 max-w-[360px] truncate">{{ trg.statement }}</td>
@@ -424,6 +545,15 @@ function copyDdl() {
           if (p) void runAlter(p, true);
         }
       "
+    />
+
+    <AppContextMenu
+      :open="detailMenu.open"
+      :x="detailMenu.x"
+      :y="detailMenu.y"
+      :items="detailMenu.items"
+      @close="detailMenu.open = false"
+      @select="onSelectDetailMenu"
     />
   </div>
 </template>

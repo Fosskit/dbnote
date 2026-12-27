@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import {
   ArrowDown,
   ArrowUp,
@@ -16,11 +16,13 @@ import {
   Table2,
   Trash2,
 } from "lucide-vue-next";
+import AppContextMenu, { type ContextMenuItem } from "@/components/ui/AppContextMenu.vue";
 import AppSelect, { type SelectOption } from "@/components/ui/AppSelect.vue";
 import SnapshotChartView from "@/features/notebook/SnapshotChartView.vue";
 import SnapshotCompareView from "@/features/notebook/SnapshotCompareView.vue";
 import SnapshotGroupView from "@/features/notebook/SnapshotGroupView.vue";
 import { api, type NotebookSnapshot } from "@/lib/api";
+import { formatCellText, formatRowAsCsv, formatRowAsJson } from "@/lib/rowCopyUtils";
 
 const props = defineProps<{
   snapshotId: string;
@@ -181,6 +183,111 @@ function toggleSort(col: string) {
   } else {
     sortCol.value = col;
     sortDir.value = "asc";
+  }
+}
+
+const snapMenu = reactive<{
+  open: boolean;
+  x: number;
+  y: number;
+  colName: string | null;
+  row: unknown[] | null;
+  cellValue: unknown;
+  items: ContextMenuItem[];
+}>({ open: false, x: 0, y: 0, colName: null, row: null, cellValue: null, items: [] });
+
+function openSnapHeaderMenu(ev: MouseEvent, col: string) {
+  snapMenu.colName = col;
+  snapMenu.row = null;
+  snapMenu.cellValue = null;
+  snapMenu.x = ev.clientX;
+  snapMenu.y = ev.clientY;
+  snapMenu.items = [
+    { id: "sort-asc", label: "Sort Ascending", icon: "filter" },
+    { id: "sort-desc", label: "Sort Descending", icon: "filter" },
+    { id: "clear-sort", label: "Clear Sort", disabled: !sortCol.value },
+    { id: "div", label: "", divider: true },
+    { id: "copy-col", label: "Copy Column Name", icon: "copy" },
+  ];
+  snapMenu.open = true;
+}
+
+function openSnapCellMenu(ev: MouseEvent, row: unknown[], cIdx: number, cell: unknown) {
+  const col = snapshot.value?.columns[cIdx] ?? "";
+  snapMenu.colName = col;
+  snapMenu.row = row;
+  snapMenu.cellValue = cell;
+  snapMenu.x = ev.clientX;
+  snapMenu.y = ev.clientY;
+  const hasFilters = filters.value.length > 0 || globalSearch.value.trim().length > 0;
+  snapMenu.items = [
+    { id: "copy-cell", label: "Copy Cell Value", icon: "copy" },
+    { id: "copy-row-json", label: "Copy Row as JSON", icon: "copy" },
+    { id: "copy-row-csv", label: "Copy Row as CSV", icon: "copy" },
+    { id: "div-flt", label: "", divider: true },
+    { id: "filter-val", label: "Filter by This Value", icon: "filter" },
+    { id: "clear-filters", label: "Clear All Filters", disabled: !hasFilters },
+    { id: "div-exp", label: "", divider: true },
+    { id: "export-csv", label: "Export Filtered CSV", icon: "download" },
+  ];
+  snapMenu.open = true;
+}
+
+function openSnapPanelMenu(ev: MouseEvent) {
+  if (!snapshot.value) return;
+  snapMenu.colName = null;
+  snapMenu.row = null;
+  snapMenu.cellValue = null;
+  snapMenu.x = ev.clientX;
+  snapMenu.y = ev.clientY;
+  const hasFilters = filters.value.length > 0 || globalSearch.value.trim().length > 0;
+  snapMenu.items = [
+    { id: "add-filter", label: "Add Column Filter", icon: "filter" },
+    { id: "clear-filters", label: "Clear All Filters", disabled: !hasFilters },
+    { id: "export-csv", label: "Export Filtered CSV", icon: "download" },
+    { id: "div", label: "", divider: true },
+    { id: "refresh", label: "Refresh Snapshot", icon: "refresh" },
+  ];
+  snapMenu.open = true;
+}
+
+async function onSelectSnapMenu(id: string) {
+  const snap = snapshot.value;
+  if (id === "sort-asc" && snapMenu.colName) {
+    sortCol.value = snapMenu.colName;
+    sortDir.value = "asc";
+  } else if (id === "sort-desc" && snapMenu.colName) {
+    sortCol.value = snapMenu.colName;
+    sortDir.value = "desc";
+  } else if (id === "clear-sort") {
+    sortCol.value = null;
+  } else if (id === "copy-col" && snapMenu.colName) {
+    await navigator.clipboard?.writeText(snapMenu.colName).catch(() => undefined);
+  } else if (id === "copy-cell") {
+    await navigator.clipboard?.writeText(formatCellText(snapMenu.cellValue)).catch(() => undefined);
+  } else if (id === "copy-row-json" && snapMenu.row && snap) {
+    await navigator.clipboard?.writeText(formatRowAsJson(snap.columns, snapMenu.row)).catch(() => undefined);
+  } else if (id === "copy-row-csv" && snapMenu.row && snap) {
+    await navigator.clipboard?.writeText(formatRowAsCsv(snap.columns, snapMenu.row)).catch(() => undefined);
+  } else if (id === "filter-val" && snapMenu.colName) {
+    const isEmpty = snapMenu.cellValue === null || snapMenu.cellValue === undefined || String(snapMenu.cellValue).trim() === "";
+    filters.value.push({
+      id: crypto.randomUUID(),
+      column: snapMenu.colName,
+      op: isEmpty ? "empty" : "eq",
+      value: isEmpty ? "" : String(snapMenu.cellValue),
+    });
+    pageIndex.value = 0;
+  } else if (id === "add-filter") {
+    addFilter();
+  } else if (id === "clear-filters") {
+    filters.value = [];
+    globalSearch.value = "";
+    pageIndex.value = 0;
+  } else if (id === "export-csv" && snap) {
+    exportCsv(snap.columns, filteredRows.value, `snapshot-filtered-${snap.id}.csv`);
+  } else if (id === "refresh") {
+    await loadSnapshot();
   }
 }
 
@@ -353,7 +460,7 @@ function exportCsv(cols: string[], rows: unknown[][], filename: string) {
       </div>
 
       <!-- Sub-tab: Data -->
-      <div v-if="subTab === 'data'" class="flex-1 flex flex-col overflow-hidden gap-2">
+      <div v-if="subTab === 'data'" class="flex-1 flex flex-col overflow-hidden gap-2" @contextmenu.prevent="openSnapPanelMenu($event)">
         <div class="flex-1 overflow-auto rounded-lg border dbn-border">
           <table class="w-full text-left border-collapse font-mono text-[11px]">
             <thead class="sticky top-0 dbn-elevated border-b dbn-border z-10">
@@ -364,6 +471,7 @@ function exportCsv(cols: string[], rows: unknown[][], filename: string) {
                   :key="col"
                   class="px-2.5 py-1.5 whitespace-nowrap cursor-pointer hover:opacity-80"
                   @click="toggleSort(col)"
+                  @contextmenu.prevent.stop="openSnapHeaderMenu($event, col)"
                 >
                   <span class="inline-flex items-center gap-1">
                     <span>{{ col }}</span>
@@ -376,7 +484,12 @@ function exportCsv(cols: string[], rows: unknown[][], filename: string) {
             <tbody>
               <tr v-for="(row, rIdx) in pagedRows" :key="rIdx" class="border-b dbn-border last:border-b-0">
                 <td class="px-2.5 py-1 dbn-muted">{{ pageIndex * pageSize + rIdx + 1 }}</td>
-                <td v-for="(cell, cIdx) in row" :key="cIdx" class="px-2.5 py-1 max-w-[260px] truncate">
+                <td
+                  v-for="(cell, cIdx) in row"
+                  :key="cIdx"
+                  class="px-2.5 py-1 max-w-[260px] truncate"
+                  @contextmenu.prevent.stop="openSnapCellMenu($event, row, cIdx, cell)"
+                >
                   {{ cell === null || cell === undefined ? "NULL" : String(cell) }}
                 </td>
               </tr>
@@ -456,5 +569,14 @@ function exportCsv(cols: string[], rows: unknown[][], filename: string) {
         </table>
       </div>
     </template>
+
+    <AppContextMenu
+      :open="snapMenu.open"
+      :x="snapMenu.x"
+      :y="snapMenu.y"
+      :items="snapMenu.items"
+      @close="snapMenu.open = false"
+      @select="onSelectSnapMenu"
+    />
   </div>
 </template>

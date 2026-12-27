@@ -19,6 +19,7 @@ from core.tool_runners import (
     run_dump_tool,
     run_export_tool,
     run_multi_transfer,
+    run_sql_import,
 )
 from models import (
     BackupToolRequest,
@@ -28,6 +29,7 @@ from models import (
     SavedTask,
     SavedTaskCreate,
     SavedTaskUpdate,
+    SqlImportRequest,
     TaskList,
     TaskListCreate,
     TaskListUpdate,
@@ -58,7 +60,7 @@ def _spawn_background_tool(
     async def _runner() -> None:
         try:
             res = await coro_factory(job.id)
-            _job_manager.complete_job(job.id, detail=res.message, processed_rows=total_rows)
+            _job_manager.complete_job(job.id, detail=res.message, processed_rows=res.rows_processed or total_rows)
         except Exception as exc:
             _job_manager.fail_job(job.id, str(exc))
 
@@ -130,6 +132,33 @@ async def tool_dump(req: DumpToolRequest) -> ToolRunResult:
     return await run_dump_tool(req, _require_conn, _job_manager)
 
 
+@router.post("/api/tools/sql-import", response_model=ToolRunResult)
+async def tool_sql_import(req: SqlImportRequest) -> ToolRunResult:
+    conn = _require_conn(req.connection_id)
+    if conn.environment == "prod" and not req.allow_destructive:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Target connection '{conn.name}' is Production. Confirm execution first.",
+        )
+    if req.mode == "background":
+        return _spawn_background_tool(
+            "sql_import",
+            f"Import SQL {Path(req.file_path).name} -> {conn.name}",
+            lambda jid: run_sql_import(req, _require_conn, _job_manager, job_id=jid),
+            total_rows=0,
+            task_kind="import",
+            task_config={
+                "importMode": "sql",
+                "targetConnectionId": req.connection_id,
+                "targetDatabase": req.database,
+                "filePath": req.file_path,
+                "disableForeignKeys": req.disable_foreign_keys,
+                "continueOnError": req.continue_on_error,
+            },
+        )
+    return await run_sql_import(req, _require_conn, _job_manager)
+
+
 @router.get("/api/tasks", response_model=list[SavedTask])
 def list_saved_tasks() -> list[SavedTask]:
     return _task_store.list_tasks()
@@ -162,7 +191,8 @@ async def run_saved_task_endpoint(task_id: str, req: TaskRunRequest | None = Non
         raise HTTPException(status_code=404, detail="Task not found")
     mode = (req.mode if req and req.mode else task.execution_mode) or "background"
     allow_destructive = bool(req.allow_destructive) if req else False
-    job_kind = "excel_import" if task.kind == "import" else task.kind
+    is_sql_import = task.kind == "import" and str(task.config.get("importMode") or "").lower() == "sql"
+    job_kind = "sql_import" if is_sql_import else ("excel_import" if task.kind == "import" else task.kind)
     if mode == "background":
         return _spawn_background_tool(
             job_kind,
@@ -175,7 +205,7 @@ async def run_saved_task_endpoint(task_id: str, req: TaskRunRequest | None = Non
                 allow_destructive=allow_destructive,
                 job_id=jid,
             ),
-            total_rows=1,
+            total_rows=0 if is_sql_import else 1,
         )
     return await execute_saved_task(
         task,

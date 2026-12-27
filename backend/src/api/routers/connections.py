@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from api.deps import (
+    DATA_DIR,
     _conn_store,
     _driver_manager,
     _tx_manager,
@@ -137,8 +138,12 @@ async def test_connection_endpoint(conn: ConnectionConfig) -> ConnectionTestResu
 
 
 @router.delete("/api/connections/{connection_id}")
-def delete_connection(connection_id: str) -> dict[str, bool]:
+async def delete_connection(connection_id: str) -> dict[str, bool]:
+    cancel_queries_for_connection(connection_id)
+    if _tx_manager.status(connection_id).in_transaction:
+        await _tx_manager.rollback(connection_id)
     _conn_store.delete_connection(connection_id)
+    (DATA_DIR / "schema_cache" / f"{connection_id}.json").unlink(missing_ok=True)
     return {"ok": True}
 
 
