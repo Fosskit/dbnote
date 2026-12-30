@@ -1257,7 +1257,7 @@ const dockCommonListeners = {
         <img src="/logo.png" alt="DBNote" class="w-5 h-5 rounded object-contain" />
         <h1 class="text-xs font-semibold tracking-tight">DBNote</h1>
         <span class="text-[11px] font-mono px-1.5 py-0.5 rounded dbn-elevated border dbn-border dbn-muted">
-          v{{ systemInfo?.version || "0.2.0-beta.4" }}
+          v{{ systemInfo?.version || "0.2.0-beta.6" }}
         </span>
       </div>
 
@@ -1650,7 +1650,7 @@ const dockCommonListeners = {
           title="Check for Updates &amp; App Info"
           @click="updateDialogOpen = true"
         >
-          <span>DBNote v{{ systemInfo?.version || "0.2.0-beta.4" }}</span>
+          <span>DBNote v{{ systemInfo?.version || "0.2.0-beta.6" }}</span>
           <span
             v-if="availableUpdate?.updateAvailable"
             class="px-1.5 py-0.5 rounded-full bg-sky-500/20 dbn-text-info text-[11px] font-sans font-medium"
